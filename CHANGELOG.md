@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Proxy hosts with custom locations are written again on the NPMplus
+  development branch.** It renamed two columns of a location: `npmplus_enabled`
+  is now `enabled`, and the location's `advanced_config` is now
+  `npmplus_location_config`. Every create and update of a host with a location
+  failed there with `data/locations/0 must NOT have additional properties`. The
+  tool reads which names the server takes from its schema (or, without one,
+  from the locations it returns), so the labels stay as they are and the
+  released versions keep working.
+
 ### Security
 
 - **DNS provider credentials no longer reach the log.** A default set through

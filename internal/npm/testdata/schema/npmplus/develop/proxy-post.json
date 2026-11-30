@@ -722,9 +722,11 @@
 					}
 				],
 				"properties": {
-					"advanced_config": {
-						"default": "",
-						"type": "string"
+					"enabled": {
+						"default": true,
+						"description": "Is Enabled",
+						"example": false,
+						"type": "boolean"
 					},
 					"forward_host": {
 						"default": "",
@@ -820,17 +822,16 @@
 						"example": false,
 						"type": "boolean"
 					},
-					"npmplus_enabled": {
-						"default": true,
-						"description": "Is Enabled",
-						"example": false,
-						"type": "boolean"
-					},
 					"npmplus_fancyindex": {
 						"default": false,
 						"description": "Enable fancyindex",
 						"example": false,
 						"type": "boolean"
+					},
+					"npmplus_location_config": {
+						"default": "",
+						"example": "",
+						"type": "string"
 					},
 					"npmplus_noindex": {
 						"default": false,

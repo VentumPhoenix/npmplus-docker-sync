@@ -293,6 +293,34 @@ func (r *renamedSwitches) fold(crowdsec, requestBuffering *Flag) {
 	*r = renamedSwitches{}
 }
 
+// UnmarshalJSON reads a location under the column names of either generation
+// of NPMplus. Since the end of 2026-11 the location's advanced config comes as
+// npmplus_location_config and its enabled flag as enabled; a location without
+// an advanced_config but with an npmplus_location_config is one of those.
+func (l *Location) UnmarshalJSON(data []byte) error {
+	type plain Location
+	if err := json.Unmarshal(data, (*plain)(l)); err != nil {
+		return err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return err
+	}
+	_, advanced := keys[fieldLocationAdvanced]
+	if _, renamed := keys[fieldLocationConfig]; renamed && !advanced {
+		l.AdvancedConfig, l.LocationConfig = l.LocationConfig, ""
+	}
+	if raw, ok := keys[fieldLocationEnabled]; ok && l.Enabled == nil {
+		var enabled Flag
+		if err := json.Unmarshal(raw, &enabled); err != nil {
+			return fmt.Errorf("location enabled: %w", err)
+		}
+		on := bool(enabled)
+		l.Enabled = &on
+	}
+	return nil
+}
+
 // normalize brings a location as the server reports it into the model's
 // spelling, whichever generation of NPMplus returned it.
 func (l *Location) normalize() {

@@ -157,7 +157,11 @@ func TestPayloadsSatisfyTheAPISchemas(t *testing.T) {
 				// about, or a server without a schema endpoint breaks.
 				_, hasMeta := schema[KindProxy]["meta"]
 				_, renamed := schema[KindProxy][fieldDisableCrowdsec]
-				builtin := Dialect{Flavour: flavour, MetaRetired: !hasMeta, SwitchesRenamed: renamed}
+				_, locationsRenamed := schema[KindProxy]["locations/"+fieldLocationEnabled]
+				builtin := Dialect{
+					Flavour: flavour, MetaRetired: !hasMeta, SwitchesRenamed: renamed,
+					LocationsRenamed: locationsRenamed,
+				}
 				assertSameVerdicts(t, Dialect{Flavour: flavour, Schema: schema}, builtin)
 				validateAgainst(t, builtin, ref)
 			})
@@ -194,7 +198,8 @@ var decidedFields = map[Kind][]string{
 		"meta", "advanced_config", "trust_forwarded_proto", "http2_support", "block_exploits",
 		"caching_enabled", "allow_websocket_upgrade", "npmplus_directory", "npmplus_dns_challenge",
 		"npmplus_dns_provider", "npmplus_dns_provider_credentials", "npmplus_propagation_seconds",
-		"locations/npmplus_location_config",
+		"locations/npmplus_location_config", "locations/advanced_config",
+		"locations/npmplus_enabled", "locations/enabled",
 		"npmplus_crowdsec_appsec", "npmplus_proxy_request_buffering",
 		fieldDisableCrowdsec, fieldDisableRequestBuffering,
 		"locations/npmplus_crowdsec_appsec", "locations/npmplus_proxy_request_buffering",

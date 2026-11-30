@@ -134,10 +134,17 @@ func (c *Client) DetectFlavour(ctx context.Context) (Flavour, error) {
 func (c *Client) readCapabilities(ctx context.Context, hosts []map[string]json.RawMessage) {
 	schema, schemaErr := c.fetchWriteSchema(ctx)
 	retired, renamed, conclusive := false, false, false
+	locations, locationsConclusive := false, false
 	if schemaErr != nil {
 		c.log.Debug("the npm api serves no usable schema, falling back to the host shape",
 			slog.String("error", schemaErr.Error()))
+		if hosts == nil {
+			if err := c.do(ctx, http.MethodGet, KindProxy.Path(), nil, &hosts); err != nil && !IsNotFound(err) {
+				c.log.Debug("could not list proxy hosts", slog.String("error", err.Error()))
+			}
+		}
 		retired, renamed, conclusive = c.metaRetiredFromHosts(ctx, hosts)
+		locations, locationsConclusive = locationsRenamedFrom(hosts)
 	}
 
 	c.mu.Lock()
@@ -146,6 +153,9 @@ func (c *Client) readCapabilities(ctx context.Context, hosts []map[string]json.R
 	if schema != nil || conclusive {
 		c.metaRetired = retired
 		c.switchesRenamed = renamed
+	}
+	if schema != nil || locationsConclusive {
+		c.locationsRenamed = locations
 	}
 	current := c.dialectLocked()
 	c.mu.Unlock()
@@ -193,6 +203,27 @@ func (c *Client) metaRetiredFromHosts(ctx context.Context, hosts []map[string]js
 		}
 	}
 	return false, false, false
+}
+
+// locationsRenamedFrom reads Dialect.LocationsRenamed from the custom
+// locations of the proxy hosts a server returns. It is conclusive only when
+// one of them has a location at all.
+func locationsRenamedFrom(hosts []map[string]json.RawMessage) (renamed, conclusive bool) {
+	for _, host := range hosts {
+		var locations []map[string]json.RawMessage
+		if json.Unmarshal(host["locations"], &locations) != nil {
+			continue
+		}
+		for _, location := range locations {
+			if _, old := location["npmplus_enabled"]; old {
+				return false, true
+			}
+			if _, renamed := location[fieldLocationEnabled]; renamed {
+				return true, true
+			}
+		}
+	}
+	return false, false
 }
 
 // probeFlavour runs the detection without touching the client state. It hands
@@ -322,6 +353,11 @@ type Dialect struct {
 	// buffering a mode and stores location modifiers without the trailing
 	// space. Only consulted without a schema.
 	SwitchesRenamed bool
+	// LocationsRenamed records an NPMplus release from the end of 2026-11 on,
+	// which renamed two columns of a custom location: npmplus_enabled became
+	// enabled, and advanced_config became npmplus_location_config. Only
+	// consulted without a schema.
+	LocationsRenamed bool
 }
 
 // SupportsTrustForwardedProto reports whether proxy hosts accept

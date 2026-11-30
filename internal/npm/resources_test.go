@@ -569,3 +569,134 @@ func TestALocationInheritingItsAuthConverges(t *testing.T) {
 		t.Errorf("a location inheriting its forward authentication does not converge:\n%s", Diff(&stored, host))
 	}
 }
+
+// TestRenamedLocationColumnsAreReadAndWritten: NPMplus renamed two columns of a
+// custom location at the end of 2026-11 - npmplus_enabled to enabled and
+// advanced_config to npmplus_location_config. Both generations are read into
+// the same model, each is written the names it takes, and a host written to
+// the renamed one converges instead of being updated on every run.
+func TestRenamedLocationColumnsAreReadAndWritten(t *testing.T) {
+	t.Parallel()
+
+	const snippet = "proxy_read_timeout 300s;"
+	decode := func(body string) Location {
+		t.Helper()
+		var l Location
+		if err := json.Unmarshal([]byte(body), &l); err != nil {
+			t.Fatalf("Unmarshal() error = %v", err)
+		}
+		return l
+	}
+
+	renamed := decode(`{"path":"/api","enabled":false,"npmplus_location_config":"` + snippet + `"}`)
+	if renamed.AdvancedConfig != snippet || renamed.LocationConfig != "" || renamed.IsEnabled() {
+		t.Errorf("renamed columns read as advanced %q, location config %q, enabled %t",
+			renamed.AdvancedConfig, renamed.LocationConfig, renamed.IsEnabled())
+	}
+	columns := decode(`{"path":"/api","npmplus_enabled":false,"advanced_config":"` + snippet + `"}`)
+	if columns.AdvancedConfig != snippet || columns.IsEnabled() {
+		t.Errorf("columns before the rename read as advanced %q, enabled %t", columns.AdvancedConfig, columns.IsEnabled())
+	}
+	withMeta := decode(`{"path":"/api","advanced_config":"` + snippet + `","npmplus_location_config":"add_header X 1;"}`)
+	if withMeta.AdvancedConfig != snippet || withMeta.LocationConfig != "add_header X 1;" || !withMeta.IsEnabled() {
+		t.Errorf("a release with the meta object read as advanced %q, location config %q", withMeta.AdvancedConfig, withMeta.LocationConfig)
+	}
+
+	off := false
+	desired := func() *ProxyHost {
+		return &ProxyHost{
+			DomainNames: []string{"a.example.com"}, ForwardScheme: "http", ForwardHost: "10.0.0.2", ForwardPort: 80,
+			Locations: []Location{{Path: "/api", ForwardScheme: "http", ForwardHost: "10.0.0.2", ForwardPort: 80,
+				AdvancedConfig: snippet, LocationConfig: "add_header X 1;", Enabled: &off}},
+		}
+	}
+	tests := []struct {
+		name    string
+		dialect Dialect
+		want    []string
+		absent  []string
+	}{
+		{
+			"renamed", Dialect{Flavour: FlavourNPMplus, MetaRetired: true, SwitchesRenamed: true, LocationsRenamed: true},
+			[]string{`"enabled":false`, `"npmplus_location_config":"` + snippet + `"`},
+			[]string{"npmplus_enabled", "advanced_config\":\"" + snippet, "add_header"},
+		},
+		{
+			"columns", Dialect{Flavour: FlavourNPMplus, MetaRetired: true, SwitchesRenamed: true},
+			[]string{`"npmplus_enabled":false`, `"advanced_config":"` + snippet + `"`},
+			[]string{`"enabled":`, "npmplus_location_config", "add_header"},
+		},
+		{
+			"meta object", Dialect{Flavour: FlavourNPMplus},
+			[]string{`"npmplus_enabled":false`, `"advanced_config":"` + snippet + `"`, `"npmplus_location_config":"add_header X 1;"`},
+			[]string{`"enabled":`},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			host := desired()
+			Conform(host, tc.dialect)
+			payload, err := host.Payload(tc.dialect)
+			if err != nil {
+				t.Fatalf("Payload() error = %v", err)
+			}
+			raw, _ := json.Marshal(payload)
+			var body struct {
+				Locations []json.RawMessage `json:"locations"`
+			}
+			if err := json.Unmarshal(raw, &body); err != nil || len(body.Locations) != 1 {
+				t.Fatalf("payload locations: %v (%s)", err, raw)
+			}
+			location := string(body.Locations[0])
+			for _, want := range tc.want {
+				if !strings.Contains(location, want) {
+					t.Errorf("location %s lacks %s", location, want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(location, absent) {
+					t.Errorf("location %s carries %s", location, absent)
+				}
+			}
+
+			// What the server stores is what it was sent, under the same
+			// names; read back, the locations must hash like the desired
+			// ones, or every run would update the host again.
+			var stored ProxyHost
+			if err := json.Unmarshal(raw, &stored); err != nil {
+				t.Fatalf("Unmarshal() error = %v", err)
+			}
+			got, _ := json.Marshal(canonicalLocations(stored.Locations))
+			want, _ := json.Marshal(canonicalLocations(host.Locations))
+			if string(got) != string(want) {
+				t.Errorf("the locations do not converge:\n got %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+func TestLocationsRenamedFromTheHostShape(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name                string
+		hosts               string
+		renamed, conclusive bool
+	}{
+		{"renamed", `[{"id":1,"locations":[]},{"id":2,"locations":[{"path":"/","enabled":true}]}]`, true, true},
+		{"before the rename", `[{"id":1,"locations":[{"path":"/","npmplus_enabled":true}]}]`, false, true},
+		{"no location to look at", `[{"id":1,"locations":[]}]`, false, false},
+		{"no host", `[]`, false, false},
+	}
+	for _, tc := range tests {
+		var hosts []map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(tc.hosts), &hosts); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		renamed, conclusive := locationsRenamedFrom(hosts)
+		if renamed != tc.renamed || conclusive != tc.conclusive {
+			t.Errorf("%s: locationsRenamedFrom() = %t, %t; want %t, %t", tc.name, renamed, conclusive, tc.renamed, tc.conclusive)
+		}
+	}
+}

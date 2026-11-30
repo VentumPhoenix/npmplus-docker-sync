@@ -106,6 +106,8 @@ type Client struct {
 	metaRetired bool
 	// switchesRenamed is Dialect.SwitchesRenamed, read the same way.
 	switchesRenamed bool
+	// locationsRenamed is Dialect.LocationsRenamed, read the same way.
+	locationsRenamed bool
 	// lastProbe throttles re-detection after a schema rejection.
 	lastProbe time.Time
 
@@ -773,6 +775,7 @@ func (c *Client) dialectLocked() Dialect {
 	return Dialect{
 		Flavour: flavour, Version: c.version, Schema: c.schema,
 		MetaRetired: c.metaRetired, SwitchesRenamed: c.switchesRenamed,
+		LocationsRenamed: c.locationsRenamed,
 	}
 }
 

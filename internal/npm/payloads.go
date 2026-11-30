@@ -38,19 +38,26 @@ import (
 // ---------------------------------------------------------------------------
 
 type locationPayloadNPMplus struct {
-	Path           string `json:"path"`
-	LocationType   string `json:"location_type"`
-	ForwardScheme  string `json:"forward_scheme"`
-	ForwardHost    string `json:"forward_host"`
-	ForwardPort    int    `json:"forward_port"`
-	AdvancedConfig string `json:"advanced_config"`
-	// LocationConfig moved to the host when NPMplus retired the meta object.
+	Path          string `json:"path"`
+	LocationType  string `json:"location_type"`
+	ForwardScheme string `json:"forward_scheme"`
+	ForwardHost   string `json:"forward_host"`
+	ForwardPort   int    `json:"forward_port"`
+	// AdvancedConfig is the location's own nginx snippet. NPMplus renamed
+	// the column to npmplus_location_config at the end of 2026-11, after
+	// the location config of the releases with the meta object (which
+	// moved to the host when NPMplus retired that object) had gone; see
+	// locationTextFor.
+	AdvancedConfig *string `json:"advanced_config,omitempty"`
 	LocationConfig *string `json:"npmplus_location_config,omitempty"`
 	AccessListIDs  []int   `json:"npmplus_access_list_ids"`
 	AccessListType string  `json:"npmplus_access_list_type"`
 
-	Enabled Flag `json:"npmplus_enabled"`
-	NoIndex Flag `json:"npmplus_noindex"`
+	// Enabled is npmplus_enabled before the location columns were renamed
+	// and enabled after; exactly one of the two is set.
+	Enabled        *Flag `json:"npmplus_enabled,omitempty"`
+	EnabledRenamed *Flag `json:"enabled,omitempty"`
+	NoIndex        Flag  `json:"npmplus_noindex"`
 	invertedSwitches
 	UpstreamCompression Flag   `json:"npmplus_upstream_compression"`
 	FancyIndex          Flag   `json:"npmplus_fancyindex"`
@@ -266,17 +273,20 @@ func (h *ProxyHost) Payload(dialect Dialect) (any, error) {
 		if listType == AccessListCustom {
 			locationIDs = l.AccessListIDs
 		}
+		advanced, locationConfig := locationTextFor(dialect, l)
+		enabled, enabledRenamed := locationEnabledFor(dialect, l.IsEnabled())
 		locations = append(locations, locationPayloadNPMplus{
 			Path:                l.Path,
 			LocationType:        locationTypeFor(dialect, l.LocationType),
 			ForwardScheme:       l.ForwardScheme,
 			ForwardHost:         l.ForwardHost,
 			ForwardPort:         l.ForwardPort,
-			AdvancedConfig:      l.AdvancedConfig,
-			LocationConfig:      textIf(dialect, KindProxy, "locations/npmplus_location_config", l.LocationConfig),
+			AdvancedConfig:      advanced,
+			LocationConfig:      locationConfig,
 			AccessListIDs:       idList(locationIDs),
 			AccessListType:      listType,
-			Enabled:             Flag(l.IsEnabled()),
+			Enabled:             enabled,
+			EnabledRenamed:      enabledRenamed,
 			NoIndex:             l.NoIndex,
 			invertedSwitches:    switchesFor(dialect, "locations/", l.DisableCrowdsecAppsec, l.DisableRequestBuffering, l.DisableResponseBuffering),
 			UpstreamCompression: l.UpstreamCompression,
@@ -760,7 +770,10 @@ func (h *ProxyHost) conform(d Dialect) {
 	h.BlockExploits = keepIf(d, KindProxy, "block_exploits", h.BlockExploits)
 	h.CachingEnabled = keepIf(d, KindProxy, "caching_enabled", h.CachingEnabled)
 	h.AllowWebsocketUpgrade = keepIf(d, KindProxy, "allow_websocket_upgrade", h.AllowWebsocketUpgrade)
-	if !d.Accepts(KindProxy, "locations/npmplus_location_config") {
+	// The location config of the releases with the meta object: gone when
+	// NPMplus retired that object, and its name taken over by the advanced
+	// config once the location columns were renamed.
+	if !d.Accepts(KindProxy, "locations/"+fieldLocationConfig) || locationsRenamed(d) {
 		for i := range h.Locations {
 			h.Locations[i].LocationConfig = ""
 		}
@@ -873,6 +886,43 @@ func flagIf(d Dialect, kind Kind, field string, value Flag) *Flag {
 }
 
 // textIf returns the text for the request body, or nil to leave it out.
+// Location columns NPMplus renamed at the end of 2026-11; see
+// Dialect.LocationsRenamed.
+const (
+	fieldLocationAdvanced = "advanced_config"
+	fieldLocationConfig   = "npmplus_location_config"
+	fieldLocationEnabled  = "enabled"
+)
+
+// locationsRenamed reports a server that stores a location's advanced config
+// as npmplus_location_config: it no longer takes advanced_config for a
+// location, but does take npmplus_location_config.
+func locationsRenamed(d Dialect) bool {
+	return !d.Accepts(KindProxy, "locations/"+fieldLocationAdvanced) &&
+		d.Accepts(KindProxy, "locations/"+fieldLocationConfig)
+}
+
+// locationTextFor returns the two nginx snippets of a location under the
+// names the server takes: the advanced config as advanced_config next to the
+// location config (releases with the meta object) or alone (after it), or as
+// npmplus_location_config once the columns were renamed.
+func locationTextFor(d Dialect, l Location) (advanced, locationConfig *string) {
+	if locationsRenamed(d) {
+		return nil, &l.AdvancedConfig
+	}
+	return &l.AdvancedConfig, textIf(d, KindProxy, "locations/"+fieldLocationConfig, l.LocationConfig)
+}
+
+// locationEnabledFor returns the enabled flag of a location under the name the
+// server takes.
+func locationEnabledFor(d Dialect, enabled bool) (old, renamed *Flag) {
+	flag := Flag(enabled)
+	if d.Accepts(KindProxy, "locations/"+fieldLocationEnabled) && !d.Accepts(KindProxy, "locations/npmplus_enabled") {
+		return nil, &flag
+	}
+	return &flag, nil
+}
+
 func textIf(d Dialect, kind Kind, field, value string) *string {
 	if !d.Accepts(kind, field) {
 		return nil

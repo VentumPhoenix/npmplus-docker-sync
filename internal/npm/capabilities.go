@@ -129,7 +129,8 @@ const fieldProxyProtocol = "npmplus_proxy_protocol_forwarding"
 func (d Dialect) assumes(kind Kind, field string) bool {
 	if d.Flavour == FlavourNPM {
 		switch {
-		case strings.HasPrefix(field, "npmplus_"), strings.HasPrefix(field, "locations/npmplus_"):
+		case strings.HasPrefix(field, "npmplus_"), strings.HasPrefix(field, "locations/npmplus_"),
+			field == "locations/"+fieldLocationEnabled:
 			return false
 		case field == "trust_forwarded_proto":
 			return d.Version.AtLeast(2, 12)
@@ -142,8 +143,17 @@ func (d Dialect) assumes(kind Kind, field string) bool {
 	// NPMplus, before or after it retired the meta object.
 	retired := d.MetaRetired
 	switch {
-	case field == "meta", field == "locations/npmplus_location_config":
+	case field == "meta":
 		return !retired
+	case field == "locations/"+fieldLocationConfig:
+		// The location config of the releases with the meta object, and the
+		// name of the location's advanced config once the columns were
+		// renamed.
+		return !retired || d.LocationsRenamed
+	case field == "locations/"+fieldLocationAdvanced, field == "locations/npmplus_enabled":
+		return !d.LocationsRenamed
+	case field == "locations/"+fieldLocationEnabled:
+		return d.LocationsRenamed
 	case slices.Contains(renamedFields, strings.TrimPrefix(field, "locations/")):
 		return d.SwitchesRenamed
 	case slices.Contains(legacySwitchFields, strings.TrimPrefix(field, "locations/")):
