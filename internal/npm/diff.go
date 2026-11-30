@@ -53,6 +53,16 @@ func Diff(current, desired Resource) string {
 	parts := make([]string, 0, 4)
 	for _, key := range keys {
 		before, after := render(a[key]), render(b[key])
+		if secretish(key) {
+			// "unset" stays readable so a removed credential is still visible
+			// as a change.
+			if before != "unset" {
+				before = "***"
+			}
+			if after != "unset" {
+				after = "***"
+			}
+		}
 		if before == after {
 			continue
 		}
@@ -78,7 +88,9 @@ func resourceMap(r Resource) (map[string]json.RawMessage, bool) {
 }
 
 // render normalises a value for display: an absent field reads as "unset",
-// and an object or array is re-encoded so key order cannot fake a difference.
+// and an object or array is re-encoded so key order cannot fake a
+// difference. Credential-looking values are masked so a diff can never
+// reach a log line in cleartext.
 func render(value json.RawMessage) string {
 	if len(value) == 0 {
 		return "unset"
@@ -87,7 +99,7 @@ func render(value json.RawMessage) string {
 	if err := json.Unmarshal(value, &decoded); err != nil {
 		return string(value)
 	}
-	normalised, err := json.Marshal(decoded)
+	normalised, err := json.Marshal(redactValue(decoded))
 	if err != nil {
 		return string(value)
 	}

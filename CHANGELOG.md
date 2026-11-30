@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **DNS provider credentials no longer reach the log.** A default set through
+  the environment (`NPM_DEFAULT_LETSENCRYPT_DNS_CREDENTIALS`,
+  `NPM_PROXY_LETSENCRYPT_DNS_CREDENTIALS`, ...) was printed in cleartext by the
+  start-up line `field default from environment`, and the diff of the warning
+  `managed resource was changed outside this tool` (and of a dry-run update)
+  could carry the credential from the meta object. Both now show `***`, using
+  the same list of secret names as `LOG_PAYLOADS`.
+- `LOG_PAYLOADS` also masks the old password of a password change (`current`).
+  Only the integration test harness changes a password, so this was never
+  reachable from the tool itself.
+
 ## [1.1.1] - 2026-11-24
 
 ### Fixed

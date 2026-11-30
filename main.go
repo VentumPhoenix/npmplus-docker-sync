@@ -652,10 +652,14 @@ func logDefaults(log *slog.Logger, cfg *config.Config) {
 		return
 	}
 	for _, entry := range changed {
+		value := entry.Value
+		if npm.IsSecret(entry.Field) {
+			value = "***"
+		}
 		log.Info("field default from environment",
 			slog.String("kind", string(entry.Kind)),
 			slog.String("field", entry.Field),
-			slog.String("value", entry.Value),
+			slog.String("value", value),
 			slog.String("source", entry.Source))
 	}
 }

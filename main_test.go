@@ -278,6 +278,38 @@ func TestLogDefaultsReportsTheEnvironment(t *testing.T) {
 	}
 }
 
+// The start-up log must not print the value of a field that carries a
+// secret: the DNS challenge stores the provider's API token in
+// letsencrypt.dns_credentials.
+func TestLogDefaultsMasksCredentials(t *testing.T) {
+	t.Parallel()
+
+	const credential = "dns_cloudflare_api_token = super-secret-value"
+	defaults, _, err := fields.LoadDefaults(func(key string) string {
+		if key == "NPM_DEFAULT_LETSENCRYPT_DNS_CREDENTIALS" {
+			return credential
+		}
+		return ""
+	}, nil)
+	if err != nil {
+		t.Fatalf("LoadDefaults() error = %v", err)
+	}
+
+	var buffer bytes.Buffer
+	logDefaults(slog.New(slog.NewTextHandler(&buffer, nil)),
+		&config.Config{Defaults: defaults})
+	logged := buffer.String()
+	if strings.Contains(logged, credential) {
+		t.Errorf("logDefaults() leaked the credential:\n%s", logged)
+	}
+	if !strings.Contains(logged, "***") {
+		t.Errorf("the credential value should be masked, got:\n%s", logged)
+	}
+	if !strings.Contains(logged, "letsencrypt.dns_credentials") {
+		t.Errorf("the field name should still be reported:\n%s", logged)
+	}
+}
+
 // --------------------------------------------------------------------------
 // stubs
 // --------------------------------------------------------------------------

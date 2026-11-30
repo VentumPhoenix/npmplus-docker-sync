@@ -16,6 +16,11 @@ coverage.html
 !.env.example
 secrets/
 
+# Local files of AI assistants and their audits
+.gemini_security/
+.qwen/
+.claude/
+
 # Editors and OS
 .idea/
 .vscode/

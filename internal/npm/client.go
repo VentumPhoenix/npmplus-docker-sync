@@ -1002,11 +1002,17 @@ func payloadKeys(payload []byte) []string {
 	return keys
 }
 
+// IsSecret reports whether a field or key names a value that must never reach
+// a log sink. It is the one list every log path uses: the request bodies, the
+// diff of a drifted resource and the field defaults logged at start-up.
+func IsSecret(name string) bool { return secretish(name) }
+
 // secretish matches meta keys whose value must never reach a log sink; the
-// Let's Encrypt DNS challenge stores provider API tokens in `meta`.
+// Let's Encrypt DNS challenge stores provider API tokens in `meta`, and the
+// password-change payload sends the old password under "current".
 func secretish(key string) bool {
 	key = strings.ToLower(key)
-	for _, needle := range []string{"credential", "secret", "password", "token", "api_key", "apikey"} {
+	for _, needle := range []string{"credential", "secret", "password", "token", "api_key", "apikey", "current"} {
 		if strings.Contains(key, needle) {
 			return true
 		}

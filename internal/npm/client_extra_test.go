@@ -78,6 +78,7 @@ func TestSecretish(t *testing.T) {
 		"Password":                 true,
 		"token":                    true,
 		"secret":                   true,
+		"current":                  true,
 		"letsencrypt_email":        false,
 		"domain_names":             false,
 		"forward_host":             false,
@@ -309,6 +310,33 @@ func TestDiffNamesTheChangedFields(t *testing.T) {
 	}
 	if got := Diff(live, live); got != "" {
 		t.Errorf("Diff(x, x) = %q, want empty", got)
+	}
+}
+
+// TestDiffMasksCredentials is the regression test for the drift log: a diff
+// must never carry the DNS provider credential. The credential lives in the
+// meta object of the resource the API returns, so that is the production
+// path Diff() has to redact.
+func TestDiffMasksCredentials(t *testing.T) {
+	t.Parallel()
+
+	const credential = "dns_cloudflare_api_token = super-secret-value"
+
+	live := &ProxyHost{
+		DomainNames: []string{"app.example.com"}, ForwardScheme: "http",
+		ForwardHost: "app", ForwardPort: 80,
+	}
+	desired := &ProxyHost{
+		DomainNames: []string{"app.example.com"}, ForwardScheme: "http",
+		ForwardHost: "app", ForwardPort: 80,
+		Meta: Meta{"dns_provider_credentials": credential},
+	}
+	diff := Diff(live, desired)
+	if strings.Contains(diff, credential) {
+		t.Errorf("Diff() leaked the credential in the meta object: %q", diff)
+	}
+	if !strings.Contains(diff, "meta") {
+		t.Errorf("Diff() should still report the changed field: %q", diff)
 	}
 }
 
