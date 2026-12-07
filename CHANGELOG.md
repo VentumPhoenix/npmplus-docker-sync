@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A stream that also forwards UDP no longer sends `certificate_id` to
+  NPMplus.** The development branch now requires the field to be `null` on
+  such a stream, while the released versions type it as a plain integer and
+  reject `null` - no value satisfies both. The field is optional in every
+  schema, so the tool leaves it out and the server applies its own
+  "no certificate" default. TCP streams, including the ones with a
+  certificate, keep sending the integer, which both generations accept. The
+  weekly API schema drift check found the upstream change before it reached a
+  release.
+
 ## [1.1.2] - 2026-11-30
 
 ### Fixed

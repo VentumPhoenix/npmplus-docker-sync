@@ -489,7 +489,11 @@ type streamPayloadNPMplus struct {
 	ForwardingPort string `json:"forwarding_port"`
 	TCPForwarding  Flag   `json:"tcp_forwarding"`
 	UDPForwarding  Flag   `json:"udp_forwarding"`
-	CertificateID  int    `json:"certificate_id"`
+	// NPMplus develop demands certificate_id: null on a stream that forwards
+	// UDP, while the releases only type the field as an integer and reject
+	// null. Leaving the field out is the one shape every schema accepts; the
+	// server applies its own default, which is "no certificate" for UDP.
+	CertificateID *int `json:"certificate_id,omitempty"`
 	// ProxyProtocol is a ProxyProtocolLevel or, for the releases that type
 	// it so, a boolean; see proxyProtocolFor.
 	ProxyProtocol  any    `json:"npmplus_proxy_protocol_forwarding"`
@@ -557,13 +561,20 @@ func (s *Stream) Payload(dialect Dialect) (any, error) {
 	if len(description) > MaxDescriptionLength {
 		description = description[:MaxDescriptionLength]
 	}
+	// A UDP stream carries no certificate (the guard above refuses one), and
+	// develop rejects the field with anything but null - so leave it out.
+	var certificate *int
+	if !s.UDPForwarding {
+		id := s.CertificateID.ID
+		certificate = &id
+	}
 	return &streamPayloadNPMplus{
 		IncomingPort:   s.IncomingPort.String(),
 		ForwardingHost: s.ForwardingHost,
 		ForwardingPort: s.ForwardingPort.String(),
 		TCPForwarding:  s.TCPForwarding,
 		UDPForwarding:  s.UDPForwarding,
-		CertificateID:  s.CertificateID.ID,
+		CertificateID:  certificate,
 		ProxyProtocol:  proxyProtocolFor(dialect, s.ProxyProtocol),
 		ProxyTLS:       s.ProxyTLS,
 		AdvancedConfig: advancedFor(dialect, KindStream, s.Meta, s.ResourceKey(), s.AdvancedConfig),

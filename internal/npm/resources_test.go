@@ -464,6 +464,57 @@ func TestRequestsLeaveOutInertSwitches(t *testing.T) {
 	}
 }
 
+// TestPayloadLeavesOutTheUDPStreamCertificate: NPMplus develop refuses a
+// certificate_id on a stream that forwards UDP unless it is null, while the
+// releases type the field as an integer and reject null. The field is
+// optional in every schema, so the payload leaves it out for UDP streams and
+// the server applies its "no certificate" default. TCP streams keep sending
+// the integer, which both generations accept.
+func TestPayloadLeavesOutTheUDPStreamCertificate(t *testing.T) {
+	t.Parallel()
+
+	udp := &Stream{
+		IncomingPort: PortOf(5353), ForwardingHost: "dns", ForwardingPort: PortOf(53),
+		TCPForwarding: true, UDPForwarding: true, ProxyProtocol: 2,
+	}
+	tcp := &Stream{
+		IncomingPort: PortOf(5432), ForwardingHost: "db", ForwardingPort: PortOf(5432),
+		TCPForwarding: true, CertificateID: CertificateID{ID: 7},
+	}
+
+	udpPayload, err := udp.Payload(Dialect{Flavour: FlavourNPMplus})
+	if err != nil {
+		t.Fatalf("udp Payload() error: %v", err)
+	}
+	raw, err := json.Marshal(udpPayload)
+	if err != nil {
+		t.Fatalf("marshal udp payload: %v", err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode udp payload: %v", err)
+	}
+	if field, present := body["certificate_id"]; present {
+		t.Errorf("udp payload carries certificate_id = %v, want the field left out: %s", field, raw)
+	}
+
+	tcpPayload, err := tcp.Payload(Dialect{Flavour: FlavourNPMplus})
+	if err != nil {
+		t.Fatalf("tcp Payload() error: %v", err)
+	}
+	raw, err = json.Marshal(tcpPayload)
+	if err != nil {
+		t.Fatalf("marshal tcp payload: %v", err)
+	}
+	body = nil
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode tcp payload: %v", err)
+	}
+	if body["certificate_id"] != float64(7) {
+		t.Errorf("tcp payload certificate_id = %v, want 7: %s", body["certificate_id"], raw)
+	}
+}
+
 // TestRenamedSwitchesAreReadAndWritten covers the NPMplus release of 2026-11:
 // two inverted switches got a `disable_` name, the response buffering became
 // a mode and location modifiers lost their trailing space. A host reads the
