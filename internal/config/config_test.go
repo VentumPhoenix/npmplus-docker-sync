@@ -52,6 +52,7 @@ func TestLoadDefaults(t *testing.T) {
 		{"DeleteOrphans", cfg.DeleteOrphans, true},
 		{"AdoptExisting", cfg.AdoptExisting, true},
 		{"DryRun", cfg.DryRun, false},
+		{"WaitHealthy", cfg.WaitHealthy, false},
 		{"LogLevel", cfg.LogLevel, slog.LevelInfo},
 		{"LogFormat", cfg.LogFormat, "text"},
 	}
@@ -78,6 +79,7 @@ func TestLoadValidation(t *testing.T) {
 		{name: "bad docker host", values: minimalEnv(map[string]string{"DOCKER_HOST": "docker:2375"}), wantErr: "DOCKER_HOST"},
 		{name: "bad duration", values: minimalEnv(map[string]string{"DEBOUNCE_INTERVAL": "soon"}), wantErr: "DEBOUNCE_INTERVAL"},
 		{name: "bad boolean", values: minimalEnv(map[string]string{"DRY_RUN": "perhaps"}), wantErr: "DRY_RUN"},
+		{name: "bad wait healthy", values: minimalEnv(map[string]string{"NPM_WAIT_HEALTHY": "maybe"}), wantErr: "NPM_WAIT_HEALTHY"},
 		{name: "bad log level", values: minimalEnv(map[string]string{"LOG_LEVEL": "loud"}), wantErr: "LOG_LEVEL"},
 		{name: "bad log format", values: minimalEnv(map[string]string{"LOG_FORMAT": "xml"}), wantErr: "LOG_FORMAT"},
 		{name: "max wait below interval", values: minimalEnv(map[string]string{"DEBOUNCE_INTERVAL": "10s", "DEBOUNCE_MAX_WAIT": "1s"}), wantErr: "DEBOUNCE_MAX_WAIT"},
@@ -109,6 +111,7 @@ func TestLoadOverrides(t *testing.T) {
 		"DELETE_ORPHANS":    "no",
 		"ADOPT_EXISTING":    "off",
 		"DRY_RUN":           "yes",
+		"NPM_WAIT_HEALTHY":  "true",
 		"LOG_LEVEL":         "debug",
 		"LOG_FORMAT":        "json",
 		"HEALTH_ADDR":       ":8080",
@@ -132,6 +135,9 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if cfg.DeleteOrphans || cfg.AdoptExisting || !cfg.DryRun {
 		t.Errorf("flags = %v/%v/%v", cfg.DeleteOrphans, cfg.AdoptExisting, cfg.DryRun)
+	}
+	if !cfg.WaitHealthy {
+		t.Error("WaitHealthy = false, want the NPM_WAIT_HEALTHY override")
 	}
 	if cfg.LogLevel != slog.LevelDebug || cfg.LogFormat != "json" || cfg.HealthAddr != ":8080" {
 		t.Errorf("observability = %v/%v/%v", cfg.LogLevel, cfg.LogFormat, cfg.HealthAddr)
