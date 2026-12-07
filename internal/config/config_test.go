@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/VentumPhoenix/npmplus-docker-sync/internal/certs"
+	"github.com/VentumPhoenix/npmplus-docker-sync/internal/docker"
 	"github.com/VentumPhoenix/npmplus-docker-sync/internal/fields"
 	"github.com/VentumPhoenix/npmplus-docker-sync/internal/npm"
 )
@@ -53,6 +54,8 @@ func TestLoadDefaults(t *testing.T) {
 		{"AdoptExisting", cfg.AdoptExisting, true},
 		{"DryRun", cfg.DryRun, false},
 		{"WaitHealthy", cfg.WaitHealthy, false},
+		{"OnStop", cfg.OnStop, docker.OnStopDisable},
+		{"StopGrace", cfg.StopGrace, DefaultStopGrace},
 		{"LogLevel", cfg.LogLevel, slog.LevelInfo},
 		{"LogFormat", cfg.LogFormat, "text"},
 	}
@@ -80,6 +83,8 @@ func TestLoadValidation(t *testing.T) {
 		{name: "bad duration", values: minimalEnv(map[string]string{"DEBOUNCE_INTERVAL": "soon"}), wantErr: "DEBOUNCE_INTERVAL"},
 		{name: "bad boolean", values: minimalEnv(map[string]string{"DRY_RUN": "perhaps"}), wantErr: "DRY_RUN"},
 		{name: "bad wait healthy", values: minimalEnv(map[string]string{"NPM_WAIT_HEALTHY": "maybe"}), wantErr: "NPM_WAIT_HEALTHY"},
+		{name: "unknown stop policy", values: minimalEnv(map[string]string{"NPM_ON_STOP": "restart"}), wantErr: "NPM_ON_STOP"},
+		{name: "bad stop grace", values: minimalEnv(map[string]string{"NPM_STOP_GRACE": "soon"}), wantErr: "NPM_STOP_GRACE"},
 		{name: "bad log level", values: minimalEnv(map[string]string{"LOG_LEVEL": "loud"}), wantErr: "LOG_LEVEL"},
 		{name: "bad log format", values: minimalEnv(map[string]string{"LOG_FORMAT": "xml"}), wantErr: "LOG_FORMAT"},
 		{name: "max wait below interval", values: minimalEnv(map[string]string{"DEBOUNCE_INTERVAL": "10s", "DEBOUNCE_MAX_WAIT": "1s"}), wantErr: "DEBOUNCE_MAX_WAIT"},
@@ -112,6 +117,8 @@ func TestLoadOverrides(t *testing.T) {
 		"ADOPT_EXISTING":    "off",
 		"DRY_RUN":           "yes",
 		"NPM_WAIT_HEALTHY":  "true",
+		"NPM_ON_STOP":       "delete",
+		"NPM_STOP_GRACE":    "0",
 		"LOG_LEVEL":         "debug",
 		"LOG_FORMAT":        "json",
 		"HEALTH_ADDR":       ":8080",
@@ -138,6 +145,12 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if !cfg.WaitHealthy {
 		t.Error("WaitHealthy = false, want the NPM_WAIT_HEALTHY override")
+	}
+	if cfg.OnStop != docker.OnStopDelete {
+		t.Errorf("OnStop = %q, want the NPM_ON_STOP override", cfg.OnStop)
+	}
+	if cfg.StopGrace != 0 {
+		t.Errorf("StopGrace = %v, want 0 (disabled)", cfg.StopGrace)
 	}
 	if cfg.LogLevel != slog.LevelDebug || cfg.LogFormat != "json" || cfg.HealthAddr != ":8080" {
 		t.Errorf("observability = %v/%v/%v", cfg.LogLevel, cfg.LogFormat, cfg.HealthAddr)
