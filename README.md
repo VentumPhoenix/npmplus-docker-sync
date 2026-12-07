@@ -430,7 +430,9 @@ flowchart LR
 **Why the container IP?** NPM must reach your app, and container *names* only
 work if NPM resolves Docker's internal DNS — the usual cause of
 `502 Bad Gateway`. So the upstream is the container's IP in the network NPM
-shares (`NPM_NETWORK`). [How it is chosen](docs/LABELS.md#upstream-host) ·
+shares (`NPM_NETWORK`); with NPM on another machine, `NPM_UPSTREAM_MODE=host`
+addresses the Docker host and its published ports instead.
+[How it is chosen](docs/LABELS.md#upstream-host) ·
 [Architecture](docs/ARCHITECTURE.md)
 
 ## 📊 Monitoring
@@ -561,7 +563,6 @@ hosts Redth's tool created, set `MIGRATE_FROM_REDTH=true` — see
 
 **Next** — in 1.x releases, without breaking changes:
 
-- Upstream modes: container name, or host IP with published ports
 - Docker Swarm service labels
 - NPMplus mTLS client certificates and certificate requests for streams
 

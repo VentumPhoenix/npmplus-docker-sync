@@ -488,6 +488,7 @@ func networksOf(s container.Summary) []Network {
 			IPv4:    endpoint.IPAddress,
 			IPv6:    endpoint.GlobalIPv6Address,
 			Aliases: endpoint.Aliases,
+			Gateway: endpoint.Gateway,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

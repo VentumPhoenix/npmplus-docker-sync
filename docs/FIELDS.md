@@ -82,7 +82,7 @@ and do not end up in any API field.
 | `location_config` **+** | string | — | nginx snippet inserted into location / | — | `NPM_PROXY_LOCATION_CONFIG` | `npmplus_location_config` |
 | `noindex` **+** | bool | `false` | send X-Robots-Tag: noindex and block scrapers | `no_index` | `NPM_PROXY_NOINDEX` | `npmplus_noindex` |
 | `request_buffering` **+** | bool | `true` | buffer the request body before passing it upstream; http/https only, and only off while crowdsec_appsec is off | `proxy_request_buffering` | `NPM_PROXY_REQUEST_BUFFERING` | `npmplus_proxy_request_buffering` |
-| `resolve_ip` | bool | — | use the container IP instead of its name as upstream; defaults to RESOLVE_CONTAINER_IP | `resolve_container_ip` | `NPM_PROXY_RESOLVE_IP` | `forward_host` |
+| `resolve_ip` | bool | — | use the container IP instead of its name as upstream, overriding NPM_UPSTREAM_MODE for this container | `resolve_container_ip` | `NPM_PROXY_RESOLVE_IP` | `forward_host` |
 | `response_buffering` **+** | bool | `true` | buffer the upstream response; http/https only | `proxy_response_buffering` | `NPM_PROXY_RESPONSE_BUFFERING` | `npmplus_proxy_response_buffering` |
 | `ssl.forced` | bool | `auto` | redirect http to https; auto means "on as soon as a certificate is attached" | `ssl.force`, `force_ssl`, `ssl_forced` | `NPM_PROXY_SSL_FORCED` | `ssl_forced` |
 | `ssl.hsts` | bool | `false` | send Strict-Transport-Security (hard to undo, opt-in) | `hsts`, `hsts_enabled` | `NPM_PROXY_SSL_HSTS` | `hsts_enabled` |
@@ -135,7 +135,7 @@ and do not end up in any API field.
 | `protocol` | `tcp`, `udp`, `both` | — | shorthand for the tcp and udp switches: tcp, udp or both | — | `NPM_STREAM_PROTOCOL` | `tcp_forwarding/udp_forwarding` |
 | `proxy_protocol` **+** | `off`, `v1`, `v2` | `off` | send a PROXY protocol header upstream; only v2 together with udp | `proxy_protocol_forwarding` | `NPM_STREAM_PROXY_PROTOCOL` | `npmplus_proxy_protocol_forwarding` |
 | `proxy_tls` **+** | bool | `false` | terminate TLS towards the upstream; TCP only, not together with udp | `proxy_ssl` | `NPM_STREAM_PROXY_TLS` | `npmplus_proxy_tls` |
-| `resolve_ip` | bool | — | use the container IP as upstream; defaults to RESOLVE_CONTAINER_IP | `resolve_container_ip` | `NPM_STREAM_RESOLVE_IP` | `forwarding_host` |
+| `resolve_ip` | bool | — | use the container IP as upstream, overriding NPM_UPSTREAM_MODE for this container | `resolve_container_ip` | `NPM_STREAM_RESOLVE_IP` | `forwarding_host` |
 | `tcp` | bool | `true` | forward TCP | `forward.tcp`, `tcp_forwarding` | `NPM_STREAM_TCP` | `tcp_forwarding` |
 | `udp` | bool | `false` | forward UDP | `forward.udp`, `udp_forwarding` | `NPM_STREAM_UDP` | `udp_forwarding` |
 

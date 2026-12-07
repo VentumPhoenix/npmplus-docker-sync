@@ -92,20 +92,31 @@ from the image, matching certificate, HTTPS redirect, HTTP/2 and HTTP/3.
 
 ## Upstream host
 
-NPM must reach the container, so the upstream is its **IP address**, chosen in
-this order:
+`NPM_UPSTREAM_MODE` decides how the upstream address of a container is derived:
 
-1. an explicit `host` (`forward_host`) label;
-2. with `NPM_NETWORK` set: the IP **in that network only**. A container not
-   attached to it is skipped with a warning — any other address would end in a
-   silent `502`. (`NPM_NETWORK_STRICT=false` restores the old fall-through.)
-3. with `NPM_CONTAINER_NAME` set: the networks of the NPM container;
-4. otherwise: a network the sync container shares, else the first network
-   alphabetically, else the container name.
+- **`auto`** (default) — the container's **IP address**, chosen in this order:
+  1. an explicit `host` (`forward_host`) label;
+  2. with `NPM_NETWORK` set: the IP **in that network only**. A container not
+     attached to it is skipped with a warning — any other address would end in
+     a silent `502`. (`NPM_NETWORK_STRICT=false` restores the old fall-through.)
+  3. with `NPM_CONTAINER_NAME` set: the networks of the NPM container;
+  4. otherwise: a network the sync container shares, else the first network
+     alphabetically, else the container name.
 
-Only IPv4 is used. When a recreated container gets a new IP, its host follows
-within seconds. `RESOLVE_CONTAINER_IP=false` (or `npm.proxy.resolve_ip: "false"`)
-uses container names instead.
+  Only IPv4 is used. When a recreated container gets a new IP, its host follows
+  within seconds.
+- **`name`** — the container **name**, which Docker's embedded DNS resolves.
+  Only works while NPM shares a network with the app; equivalent to the legacy
+  `RESOLVE_CONTAINER_IP=false`.
+- **`host`** — NPM runs on **another machine**: the upstream is the Docker host
+  (`NPM_HOST_IP`, else the gateway of the app's network) and the port is the
+  **published** one. A container port that is not published skips the resource
+  with an error naming it — there is no address NPM could reach it at.
+
+An explicit `host` (`forward_host`) label always wins, and with it the port
+next to it: the operator then controls the pair themselves and nothing is
+remapped. `npm.<kind>.resolve_ip` (legacy, `true`/`false`) overrides the mode
+per container: `true` means the IP behaviour of `auto`, `false` means `name`.
 
 ## Certificates
 

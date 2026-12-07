@@ -37,7 +37,9 @@ update of this tool. Pinning `NPM_FLAVOUR` does not stop that.
 | `NPM_CONTAINER_NAME` | — | Name (or id prefix) of the NPM container; its networks are used when `NPM_NETWORK` is unset, and it is where the `AUTH_REQUEST_<PROVIDER>_UPSTREAM` names of NPMplus are read. Unset, that container is the one whose address, name, alias or compose service matches the host of `NPM_URL`. Alias `NPM_CONTAINER`. |
 | `NPM_AUTH_REQUEST_PROVIDERS` | — | The `auth_request` providers NPMplus has a global upstream for, e.g. `authentik,authelia`, or `none`. Replaces reading them from the container: for NPMplus on another Docker host, or a socket proxy that does not allow `GET /containers/{id}/json`. See [auth_request_fallback](LABELS.md#forward-authentication-without-an-upstream). |
 | `NPM_NETWORK_STRICT` | `true` | With `NPM_NETWORK` set, skip a container that is not on it instead of trying another network. |
-| `RESOLVE_CONTAINER_IP` | `true` | `false` uses container names instead of IPs. |
+| `RESOLVE_CONTAINER_IP` | `true` | `false` uses container names instead of IPs. Legacy: superseded by `NPM_UPSTREAM_MODE`, and the two are mutually exclusive. |
+| `NPM_UPSTREAM_MODE` | `auto` | `auto` (the behaviour above), `name` (container names), `host` (the Docker host address plus published ports — for NPM on another machine). |
+| `NPM_HOST_IP` | — | Address NPM uses in `host` mode when it runs on another Docker host. Unset, the gateway of the container's network is used. |
 
 How the upstream is chosen: [LABELS.md](LABELS.md#upstream-host).
 
@@ -155,6 +157,7 @@ problem), `2` wrong usage.
 - **Shared NPM, most careful setting:** `DELETE_ORPHANS=false`, `ADOPT_EXISTING=false`.
 - **Only proxy hosts:** `SYNC_KINDS=proxy` saves three API calls per sync.
 - **NPM on another machine:** IPs only work if NPM can route to the container
-  network. Otherwise use `RESOLVE_CONTAINER_IP=false` and an explicit `host` label.
+  network. Otherwise use `NPM_UPSTREAM_MODE=host` with `NPM_HOST_IP=<the Docker
+  host>` and published ports, or an explicit `host` label per container.
 - **The last sync on shutdown never deletes.** During `docker compose down` the
   apps usually stop first; deleting then would empty NPM on every restart.

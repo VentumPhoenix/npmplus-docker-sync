@@ -54,6 +54,8 @@ func TestLoadDefaults(t *testing.T) {
 		{"AdoptExisting", cfg.AdoptExisting, true},
 		{"DryRun", cfg.DryRun, false},
 		{"WaitHealthy", cfg.WaitHealthy, false},
+		{"UpstreamMode", cfg.UpstreamMode, docker.UpstreamAuto},
+		{"HostIP", cfg.HostIP, ""},
 		{"OnStop", cfg.OnStop, docker.OnStopDisable},
 		{"StopGrace", cfg.StopGrace, DefaultStopGrace},
 		{"LogLevel", cfg.LogLevel, slog.LevelInfo},
@@ -83,6 +85,8 @@ func TestLoadValidation(t *testing.T) {
 		{name: "bad duration", values: minimalEnv(map[string]string{"DEBOUNCE_INTERVAL": "soon"}), wantErr: "DEBOUNCE_INTERVAL"},
 		{name: "bad boolean", values: minimalEnv(map[string]string{"DRY_RUN": "perhaps"}), wantErr: "DRY_RUN"},
 		{name: "bad wait healthy", values: minimalEnv(map[string]string{"NPM_WAIT_HEALTHY": "maybe"}), wantErr: "NPM_WAIT_HEALTHY"},
+		{name: "unknown upstream mode", values: minimalEnv(map[string]string{"NPM_UPSTREAM_MODE": "traefik"}), wantErr: "NPM_UPSTREAM_MODE"},
+		{name: "upstream mode conflicts with legacy variable", values: minimalEnv(map[string]string{"NPM_UPSTREAM_MODE": "host", "RESOLVE_CONTAINER_IP": "false"}), wantErr: "mutually exclusive"},
 		{name: "unknown stop policy", values: minimalEnv(map[string]string{"NPM_ON_STOP": "restart"}), wantErr: "NPM_ON_STOP"},
 		{name: "bad stop grace", values: minimalEnv(map[string]string{"NPM_STOP_GRACE": "soon"}), wantErr: "NPM_STOP_GRACE"},
 		{name: "bad log level", values: minimalEnv(map[string]string{"LOG_LEVEL": "loud"}), wantErr: "LOG_LEVEL"},
@@ -117,6 +121,8 @@ func TestLoadOverrides(t *testing.T) {
 		"ADOPT_EXISTING":    "off",
 		"DRY_RUN":           "yes",
 		"NPM_WAIT_HEALTHY":  "true",
+		"NPM_UPSTREAM_MODE": "host",
+		"NPM_HOST_IP":       "192.168.17.8",
 		"NPM_ON_STOP":       "delete",
 		"NPM_STOP_GRACE":    "0",
 		"LOG_LEVEL":         "debug",
@@ -145,6 +151,9 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if !cfg.WaitHealthy {
 		t.Error("WaitHealthy = false, want the NPM_WAIT_HEALTHY override")
+	}
+	if cfg.UpstreamMode != docker.UpstreamHost || cfg.HostIP != "192.168.17.8" {
+		t.Errorf("upstream = %q/%q, want the NPM_UPSTREAM_MODE and NPM_HOST_IP overrides", cfg.UpstreamMode, cfg.HostIP)
 	}
 	if cfg.OnStop != docker.OnStopDelete {
 		t.Errorf("OnStop = %q, want the NPM_ON_STOP override", cfg.OnStop)
@@ -309,6 +318,44 @@ func TestLoadIPResolutionDefaults(t *testing.T) {
 	}
 	if cfg.NPMNetwork != "npm" {
 		t.Errorf("NPMNetwork = %q, want npm", cfg.NPMNetwork)
+	}
+}
+
+func TestLoadUpstreamMode(t *testing.T) {
+	t.Parallel()
+
+	// Name mode is the modern spelling of RESOLVE_CONTAINER_IP=false: the
+	// effective flag has to follow, or a reader of ResolveIP sees a lie.
+	cfg, err := Load(env(minimalEnv(map[string]string{"NPM_UPSTREAM_MODE": "name"})), nil)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.UpstreamMode != docker.UpstreamName || cfg.ResolveIP {
+		t.Errorf("mode = %q, ResolveIP = %t; want name mode with resolution off", cfg.UpstreamMode, cfg.ResolveIP)
+	}
+
+	// Host mode keeps the legacy variable out of the way and reads the
+	// operator-set address.
+	cfg, err = Load(env(minimalEnv(map[string]string{
+		"NPM_UPSTREAM_MODE": "host",
+		"NPM_HOST_IP":       "10.0.0.5",
+	})), nil)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.UpstreamMode != docker.UpstreamHost || cfg.HostIP != "10.0.0.5" {
+		t.Errorf("mode = %q, HostIP = %q; want host mode with the configured address", cfg.UpstreamMode, cfg.HostIP)
+	}
+
+	// NPM_HOST_IP without host mode does nothing; say so instead of
+	// silently ignoring it.
+	cfg, err = Load(env(minimalEnv(map[string]string{"NPM_HOST_IP": "10.0.0.5"})), nil)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	joined := strings.Join(cfg.Warnings, "\n")
+	if !strings.Contains(joined, "NPM_HOST_IP") {
+		t.Errorf("Warnings = %v, want NPM_HOST_IP to be reported as ineffective", cfg.Warnings)
 	}
 }
 

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Upstream modes (`NPM_UPSTREAM_MODE`).** `auto` (the default) keeps the
+  historic behaviour - container IP, or container name with
+  `RESOLVE_CONTAINER_IP=false`. `name` pins the container name. `host` is for
+  NPM on another machine: the upstream becomes the Docker host - `NPM_HOST_IP`
+  when set, otherwise the gateway of the container's network - and the port
+  the container publishes on, with an error naming a container port that is
+  not published. An explicit `forward_host` label still wins, and the legacy
+  `resolve_ip` label overrides the mode per container. `NPM_UPSTREAM_MODE`
+  and `RESOLVE_CONTAINER_IP` are mutually exclusive and rejected together at
+  start-up; nothing changes for existing configurations.
 - **Containers with a healthcheck are published once they are healthy
   (`NPM_WAIT_HEALTHY`).** A container that is still `starting` or already
   `unhealthy` is held back: nothing of it is created, and nothing existing is

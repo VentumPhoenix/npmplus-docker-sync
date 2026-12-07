@@ -700,9 +700,36 @@ func buildDead(t *Target, f fieldSet) error {
 	return nil
 }
 
-// resolvePort returns the upstream port, resolving "auto" from the container's
-// exposed ports.
+// resolvePort returns the upstream port. In UpstreamHost mode - unless the
+// forward_host label names the address explicitly, in which case the operator
+// controls the pair themselves - the container port is mapped to the port it
+// is published on, because NPM reaches the container through the Docker host.
 func resolvePort(c Container, opts ParseOptions, f fieldSet, field string, fallback int) (int, error) {
+	port, err := resolvePrivatePort(c, opts, f, field, fallback)
+	if err != nil || port == 0 {
+		return port, err
+	}
+	mode, _, err := upstreamModeFor(opts, f)
+	if err != nil {
+		return 0, err
+	}
+	// A stopped container and an offline `validate` run report no published
+	// ports; there is nothing to map and no reason to complain.
+	if mode == UpstreamHost && c.Running() && !opts.Offline && f.string(fields.ForwardHost) == "" {
+		published, ok := c.PublishedPort(port)
+		if !ok {
+			return 0, fmt.Errorf("%s: container port %d is not published on the host; "+
+				"upstream mode %q forwards through published ports only",
+				f.name(field), port, opts.UpstreamMode)
+		}
+		return published, nil
+	}
+	return port, nil
+}
+
+// resolvePrivatePort returns the container-internal upstream port, resolving
+// "auto" from the container's exposed ports.
+func resolvePrivatePort(c Container, opts ParseOptions, f fieldSet, field string, fallback int) (int, error) {
 	port, err := f.port(field)
 	if err != nil {
 		return 0, err
@@ -746,24 +773,67 @@ func joinInts(values []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// resolveForwardHost applies the explicit label, otherwise the container IP,
-// otherwise the container name.
+// upstreamModeFor resolves the effective mode of one container: the configured
+// NPM_UPSTREAM_MODE, overridden by the resolve_ip label when it is set. That
+// label predates the mode and stays the more specific, per-container setting:
+// true means the historic IP behaviour, false means the container name. The
+// second result is the matching ResolveIP flag for Container.ResolveHost.
+func upstreamModeFor(opts ParseOptions, f fieldSet) (UpstreamMode, bool, error) {
+	mode := opts.UpstreamMode
+	if mode == "" {
+		// ParseOptions literals without a mode mean the historic behaviour.
+		mode = UpstreamAuto
+	}
+	if !f.has(fields.ResolveIP) {
+		return mode, opts.ResolveIP, nil
+	}
+	resolveIP, err := f.boolean(fields.ResolveIP)
+	if err != nil {
+		return mode, opts.ResolveIP, err
+	}
+	if resolveIP {
+		return UpstreamAuto, true, nil
+	}
+	return UpstreamName, false, nil
+}
+
+// resolveForwardHost applies the explicit label, otherwise the address the
+// configured upstream mode derives from the container.
 func resolveForwardHost(c Container, opts ParseOptions, f fieldSet) (string, error) {
 	if explicit := f.string(fields.ForwardHost); explicit != "" {
 		return explicit, nil
 	}
 
-	resolveIP := opts.ResolveIP
-	if f.has(fields.ResolveIP) {
-		parsed, err := f.boolean(fields.ResolveIP)
-		if err != nil {
-			return "", err
+	mode, resolveIP, err := upstreamModeFor(opts, f)
+	if err != nil {
+		return "", err
+	}
+
+	if mode == UpstreamHost {
+		if opts.HostIP != "" {
+			return opts.HostIP, nil
 		}
-		resolveIP = parsed
+		if gw, ok := c.GatewayAddress(opts.PreferNetworks, opts.StrictNetworks); ok {
+			return gw, nil
+		}
+		if !c.Running() || opts.Offline {
+			return "", nil
+		}
+		if opts.StrictNetworks {
+			return "", fmt.Errorf("container is not attached to %s (attached to: %s); "+
+				"join that network or set %s or NPM_HOST_IP explicitly",
+				strings.Join(opts.PreferNetworks, ", "),
+				joinOrNone(c.NetworkNames()),
+				f.name(fields.ForwardHost))
+		}
+		return "", fmt.Errorf("cannot determine the upstream host: no network gateway available; "+
+			"set NPM_HOST_IP or %s", f.name(fields.ForwardHost))
 	}
 
 	host := c.ResolveHost(ParseOptions{
-		ResolveIP:      resolveIP,
+		// Only auto mode may use the IP: name mode - from the setting or
+		// from the label - always resolves to the container name.
+		ResolveIP:      resolveIP && mode == UpstreamAuto,
 		PreferNetworks: opts.PreferNetworks,
 		StrictNetworks: opts.StrictNetworks,
 	})

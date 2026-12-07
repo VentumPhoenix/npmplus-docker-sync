@@ -19,6 +19,9 @@ type Network struct {
 	IPv4    string
 	IPv6    string
 	Aliases []string
+	// Gateway is the IPv4 gateway of the endpoint, the address NPM on the
+	// same Docker host uses to reach the container through published ports.
+	Gateway string
 }
 
 // PortBinding is one port of a container: the port inside the container and,
@@ -91,8 +94,19 @@ type ParseOptions struct {
 	Prefix string
 	// ResolveIP makes the parser default the upstream host to the container's
 	// IP address instead of its name. Avoids 502s when NPM cannot resolve
-	// Docker's internal DNS.
+	// Docker's internal DNS. Only consulted in UpstreamAuto mode.
 	ResolveIP bool
+	// UpstreamMode selects how the upstream address of a container is
+	// derived (NPM_UPSTREAM_MODE). UpstreamAuto keeps the historic
+	// ResolveIP behaviour, UpstreamName always uses the container name, and
+	// UpstreamHost uses HostIP or the network gateway together with the
+	// published ports.
+	UpstreamMode UpstreamMode
+	// HostIP is the address NPM should use in UpstreamHost mode when the
+	// operator set it (NPM_HOST_IP); it wins over the Docker bridge gateway
+	// of the container's networks, which is the fallback for NPM on the same
+	// Docker host.
+	HostIP string
 	// PreferNetworks lists network names to try first when resolving the IP,
 	// typically the network NPM itself is attached to.
 	PreferNetworks []string
@@ -126,6 +140,38 @@ type ParseOptions struct {
 	// and exposed ports are simply not knowable, and their absence is not an
 	// error.
 	Offline bool
+}
+
+// UpstreamMode selects how the upstream host and port of a container are
+// derived (NPM_UPSTREAM_MODE).
+type UpstreamMode string
+
+// The upstream modes.
+const (
+	// UpstreamAuto is the historic behaviour: the container IP when
+	// ResolveIP is on (the default), otherwise the container name.
+	UpstreamAuto UpstreamMode = "auto"
+	// UpstreamName always addresses the container by its name, which only
+	// works when NPM shares a Docker network with the container.
+	UpstreamName UpstreamMode = "name"
+	// UpstreamHost addresses the Docker host itself: the upstream is
+	// NPM_HOST_IP or the gateway of the container's network, and the port
+	// is the published one. This is the mode for NPM on another machine.
+	UpstreamHost UpstreamMode = "host"
+)
+
+// ParseUpstreamMode resolves the NPM_UPSTREAM_MODE setting.
+func ParseUpstreamMode(raw string) (UpstreamMode, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "auto", "default":
+		return UpstreamAuto, nil
+	case "name", "names", "container":
+		return UpstreamName, nil
+	case "host", "hosts", "published", "host-ip":
+		return UpstreamHost, nil
+	default:
+		return UpstreamAuto, fmt.Errorf("unknown value %q (want auto, name or host)", raw)
+	}
 }
 
 // OnStop is the policy for a container that is stopped but still exists.
@@ -383,6 +429,40 @@ func (c Container) IPAddress(preferred []string, strict bool) string {
 		}
 	}
 	return ""
+}
+
+// GatewayAddress returns the IPv4 gateway of the network NPM reaches the
+// container through, using the same network selection as IPAddress: the
+// preferred networks in order, then the rest alphabetically. With strict mode
+// a container that is not attached to any preferred network yields false
+// instead of a gateway NPM cannot route to. The second result is also false
+// when the endpoint reports no gateway at all (host networks, or an old
+// Docker API).
+func (c Container) GatewayAddress(preferred []string, strict bool) (string, bool) {
+	byName := make(map[string]Network, len(c.Networks))
+	for _, n := range c.Networks {
+		byName[n.Name] = n
+	}
+	for _, name := range preferred {
+		if n, ok := byName[name]; ok && isIPv4(n.Gateway) {
+			return n.Gateway, true
+		}
+	}
+	if strict {
+		return "", false
+	}
+
+	names := make([]string, 0, len(byName))
+	for name := range byName {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if isIPv4(byName[name].Gateway) {
+			return byName[name].Gateway, true
+		}
+	}
+	return "", false
 }
 
 // OnAnyNetwork reports whether the container is attached to one of the given

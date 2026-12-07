@@ -56,8 +56,17 @@ type Config struct {
 
 	// Behaviour.
 	LabelPrefix string
-	ResolveIP   bool
-	NPMNetwork  string
+	// UpstreamMode selects how the upstream host and port of a container
+	// are derived (NPM_UPSTREAM_MODE): auto keeps the historic
+	// ResolveIP behaviour, name uses container names, host uses HostIP or
+	// the network gateway together with the published ports.
+	UpstreamMode docker.UpstreamMode
+	// HostIP is NPM_HOST_IP, the address NPM should use in
+	// docker.UpstreamHost mode when it runs on another Docker host; without
+	// it the gateway of the container's networks is the fallback.
+	HostIP     string
+	ResolveIP  bool
+	NPMNetwork string
 	// StrictNetwork skips a container that is not attached to NPMNetwork
 	// instead of falling back to an address NPM cannot route to. Only has an
 	// effect when NPMNetwork is set.
@@ -221,8 +230,26 @@ func load(getenv Getenv, environ []string, requireAPI bool) (*Config, error) {
 	collect(err)
 	cfg.DryRun, err = boolean(getenv, false, "DRY_RUN")
 	collect(err)
+	modeRaw := strings.TrimSpace(getenv("NPM_UPSTREAM_MODE"))
+	resolveRaw := strings.TrimSpace(getenv("RESOLVE_CONTAINER_IP"))
+	if modeRaw != "" && resolveRaw != "" {
+		collect(errors.New("NPM_UPSTREAM_MODE and RESOLVE_CONTAINER_IP are mutually exclusive; keep only one of them"))
+	}
+	cfg.UpstreamMode, err = docker.ParseUpstreamMode(modeRaw)
+	if err != nil {
+		collect(fmt.Errorf("NPM_UPSTREAM_MODE: %w", err))
+	}
 	cfg.ResolveIP, err = boolean(getenv, true, "RESOLVE_CONTAINER_IP")
 	collect(err)
+	// Name mode is what RESOLVE_CONTAINER_IP=false meant, so the effective
+	// flag follows the mode for anything that still reads it.
+	if cfg.UpstreamMode == docker.UpstreamName {
+		cfg.ResolveIP = false
+	}
+	cfg.HostIP = str(getenv, "", "NPM_HOST_IP")
+	if cfg.HostIP != "" && cfg.UpstreamMode != docker.UpstreamHost {
+		cfg.Warnings = append(cfg.Warnings, "NPM_HOST_IP has no effect without NPM_UPSTREAM_MODE=host")
+	}
 	cfg.StrictNetwork, err = boolean(getenv, true, "NPM_NETWORK_STRICT")
 	collect(err)
 	cfg.LogPayloads, err = boolean(getenv, false, "LOG_PAYLOADS", "NPM_DEBUG_PAYLOADS")
@@ -365,6 +392,8 @@ func (c *Config) LogValue() slog.Value {
 		slog.String("label_prefix", c.LabelPrefix),
 		slog.String("resource_kinds", kindList(c.Kinds)),
 		slog.String("npm_flavour", c.NPMFlavour.String()),
+		slog.String("upstream_mode", string(c.UpstreamMode)),
+		slog.String("host_ip", c.HostIP),
 		slog.Bool("resolve_container_ip", c.ResolveIP),
 		slog.String("npm_network", c.NPMNetwork),
 		slog.Bool("npm_network_strict", c.NPMNetwork != "" && c.StrictNetwork),

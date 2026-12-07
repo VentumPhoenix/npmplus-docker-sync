@@ -334,7 +334,7 @@ func proxyFields() []Field {
 		{
 			Name: ResolveIP, Aliases: []string{"resolve_container_ip"},
 			Type: TypeBool, APIField: "forward_host",
-			Doc: "use the container IP instead of its name as upstream; defaults to RESOLVE_CONTAINER_IP",
+			Doc: "use the container IP instead of its name as upstream, overriding NPM_UPSTREAM_MODE for this container",
 		},
 		{
 			Name: ForwardScheme, Aliases: []string{"scheme", "upstream_scheme"},
@@ -503,7 +503,7 @@ func streamFields() []Field {
 		{
 			Name: ResolveIP, Aliases: []string{"resolve_container_ip"},
 			Type: TypeBool, APIField: "forwarding_host",
-			Doc: "use the container IP as upstream; defaults to RESOLVE_CONTAINER_IP",
+			Doc: "use the container IP as upstream, overriding NPM_UPSTREAM_MODE for this container",
 		},
 		{
 			Name: TCP, Aliases: []string{"forward.tcp", "tcp_forwarding"},

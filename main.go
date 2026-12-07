@@ -148,6 +148,8 @@ func run(mode runMode) error {
 	parseOpts := docker.ParseOptions{
 		Prefix:           cfg.LabelPrefix,
 		ResolveIP:        cfg.ResolveIP,
+		UpstreamMode:     cfg.UpstreamMode,
+		HostIP:           cfg.HostIP,
 		Defaults:         cfg.Defaults,
 		ExposedByDefault: cfg.ExposedByDefault,
 		StrictLabels:     cfg.StrictLabels,
@@ -215,6 +217,8 @@ func run(mode runMode) error {
 		log.Info("sync instance", slog.String("id", instanceID))
 	}
 	log.Debug("upstream host resolution",
+		slog.String("mode", string(cfg.UpstreamMode)),
+		slog.String("host_ip", cfg.HostIP),
 		slog.Bool("resolve_ip", cfg.ResolveIP),
 		slog.Bool("strict_networks", parseOpts.StrictNetworks),
 		slog.String("preferred_networks", strings.Join(parseOpts.PreferNetworks, ",")))
