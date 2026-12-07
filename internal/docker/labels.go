@@ -625,11 +625,11 @@ func (f fieldSet) enum(field string) (string, error) {
 	return value, nil
 }
 
-func (f fieldSet) domains(field string) ([]string, error) {
-	domains := npm.NormalizeDomains(splitList(f.string(field)))
+func (f fieldSet) domains() ([]string, error) {
+	domains := npm.NormalizeDomains(splitList(f.string(fields.Domains)))
 	for _, d := range domains {
 		if err := validDomain(d); err != nil {
-			return nil, fmt.Errorf("%s: %w", f.source(field), err)
+			return nil, fmt.Errorf("%s: %w", f.source(fields.Domains), err)
 		}
 	}
 	return domains, nil

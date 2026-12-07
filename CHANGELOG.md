@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **NPMplus mTLS client verification (`client_ca`, `client_ca_optional`,
+  `client_ca_bypass_auth`).** A proxy host, redirection, 404 host or stream can
+  verify the certificate its clients present against a certificate whose
+  provider is `mtls`, picked by id, domain or `name:<nice name>`.
+  `client_ca_optional` serves a client without a valid CA certificate instead
+  of refusing it at the TLS layer; `client_ca_bypass_auth` (proxy only) lets
+  such a client through to `auth_request`. The combinations the NPMplus schema
+  refuses - a switch without a client CA, a bypass without an optional
+  verification or an authentication to bypass to, verification without TLS -
+  are rejected at parse time with an error naming the label. The fields exist
+  only where the server's schema lists them: upstream NPM and older NPMplus
+  releases leave them out and get a warning, and a client CA named in the
+  labels is resolved like any other certificate.
+- **Certificate requests for streams (`certificate: new`, `npm.stream.domains`).**
+  A stream can request a Let's Encrypt certificate where the NPMplus schema
+  admits `"new"` beside the id; `domains` names the certificates the DNS-01
+  challenge covers, with the same `letsencrypt` labels as a proxy host. A
+  server that does not announce the feature refuses the request with an error
+  naming it instead of sending a shape it would reject.
 - **Upstream modes (`NPM_UPSTREAM_MODE`).** `auto` (the default) keeps the
   historic behaviour - container IP, or container name with
   `RESOLVE_CONTAINER_IP=false`. `name` pins the container name. `host` is for

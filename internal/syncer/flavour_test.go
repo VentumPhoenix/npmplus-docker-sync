@@ -28,21 +28,50 @@ var plusLabels = map[npm.Kind]map[string]string{
 		fields.LocationConfig:      "add_header X-Test 1;",
 		fields.AccessListType:      "public",
 		fields.Group:               "Production",
+		fields.ClientCA:            "7",
+		fields.ClientCAOptional:    "true",
+		fields.ClientCABypassAuth:  "true",
 	},
 	npm.KindRedirect: {
-		fields.HTTP3: "true",
-		fields.Group: "Production",
+		fields.HTTP3:            "true",
+		fields.Group:            "Production",
+		fields.ClientCA:         "7",
+		fields.ClientCAOptional: "true",
 	},
 	npm.KindDead: {
-		fields.HTTP3: "true",
-		fields.Group: "Production",
+		fields.HTTP3:            "true",
+		fields.Group:            "Production",
+		fields.ClientCA:         "7",
+		fields.ClientCAOptional: "true",
 	},
 	npm.KindStream: {
-		fields.ProxyProtocol:  "v2",
-		fields.ProxyTLS:       "true",
-		fields.AdvancedConfig: "proxy_timeout 30s;",
-		fields.Description:    "a stream",
-		fields.Group:          "Production",
+		fields.ProxyProtocol:    "v2",
+		fields.ProxyTLS:         "true",
+		fields.AdvancedConfig:   "proxy_timeout 30s;",
+		fields.Description:      "a stream",
+		fields.Group:            "Production",
+		fields.ClientCA:         "7",
+		fields.ClientCAOptional: "true",
+		fields.Domains:          "db.example.com",
+	},
+}
+
+// plusNeeds are the labels a field only parses alongside: the mTLS switches
+// refuse to exist without the client CA, and the bypass one needs an
+// authentication to bypass to.
+var plusNeeds = map[npm.Kind]map[string]map[string]string{
+	npm.KindProxy: {
+		fields.ClientCAOptional:   {"npm.proxy.client_ca": "7"},
+		fields.ClientCABypassAuth: {"npm.proxy.client_ca": "7", "npm.proxy.client_ca_optional": "true", "npm.proxy.auth_request": "authelia"},
+	},
+	npm.KindRedirect: {
+		fields.ClientCAOptional: {"npm.redirect.client_ca": "7"},
+	},
+	npm.KindDead: {
+		fields.ClientCAOptional: {"npm.404.client_ca": "7"},
+	},
+	npm.KindStream: {
+		fields.ClientCAOptional: {"npm.stream.client_ca": "7"},
 	},
 }
 
@@ -82,6 +111,9 @@ func TestEveryPlusFieldIsCovered(t *testing.T) {
 
 				labels := map[string]string{}
 				for k, v := range baseLabels[kind] {
+					labels[k] = v
+				}
+				for k, v := range plusNeeds[kind][f.Name] {
 					labels[k] = v
 				}
 				labels["npm."+string(kind)+"."+f.Name] = value
@@ -167,8 +199,10 @@ func buildFrom(t *testing.T, kind npm.Kind, labels map[string]string) (npm.Resou
 			continue
 		}
 		// With a certificate: without one the TLS cascade switches HTTP/3 off,
-		// and a field that is off cannot be reported as unsupported.
-		return BuildResource(target, npm.CertificateRef(1), "", "npm"), target
+		// and a field that is off cannot be reported as unsupported. The client
+		// CA id matches the test value for the client_ca label, so a resource
+		// carrying that label actually carries the verification with it.
+		return BuildResource(target, npm.CertificateRef(1), 7, "", "npm"), target
 	}
 	t.Fatalf("no %s target from %v", kind, labels)
 	return nil, nil

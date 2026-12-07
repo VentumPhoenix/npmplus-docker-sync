@@ -479,9 +479,10 @@ func TestStreamForwardPortDefaultsToIncoming(t *testing.T) {
 	}
 }
 
-// TLS and the PROXY protocol v1 work over TCP only, and a stream has no domain
-// to request a certificate for - NPMplus refuses all three, so the labels say
-// so up front instead of the server answering 400 on every run.
+// TLS, client verification and the PROXY protocol v1 work over TCP only -
+// NPMplus refuses all three for a UDP stream, so the labels say so up front
+// instead of the server answering 400 on every run. A certificate request stays
+// legal: the releases that can issue for a stream answer it with a DNS challenge.
 func TestStreamRejectsWhatOnlyTCPCanDo(t *testing.T) {
 	t.Parallel()
 
@@ -494,7 +495,8 @@ func TestStreamRejectsWhatOnlyTCPCanDo(t *testing.T) {
 		{"udp with tls", map[string]string{"npm.stream.udp": "true", "npm.stream.proxy_tls": "true"}, "proxy_tls"},
 		{"udp with proxy protocol v1", map[string]string{"npm.stream.udp": "true", "npm.stream.proxy_protocol": "v1"}, "use v2"},
 		{"udp with a certificate", map[string]string{"npm.stream.udp": "true", "npm.stream.certificate": "7"}, "cannot have a certificate"},
-		{"certificate request", map[string]string{"npm.stream.certificate": "new"}, "cannot request a certificate"},
+		{"udp with client verification", map[string]string{"npm.stream.udp": "true", "npm.stream.client_ca": "7"}, "works over TCP only"},
+		{"certificate request", map[string]string{"npm.stream.certificate": "new", "npm.stream.domains": "db.example.com"}, ""},
 		{"udp with proxy protocol v2", map[string]string{"npm.stream.udp": "true", "npm.stream.proxy_protocol": "v2"}, ""},
 		{"tcp with tls", map[string]string{"npm.stream.certificate": "7", "npm.stream.proxy_tls": "true"}, ""},
 	}
@@ -509,6 +511,117 @@ func TestStreamRejectsWhatOnlyTCPCanDo(t *testing.T) {
 				labels[k] = v
 			}
 			res := Parse(withLabels("dns", labels), opts("npm"))
+			switch {
+			case tt.wantErr == "" && len(res.Errors) > 0:
+				t.Fatalf("unexpected errors: %v", res.Errors)
+			case tt.wantErr != "" && (len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Error(), tt.wantErr)):
+				t.Fatalf("errors = %v, want one mentioning %q", res.Errors, tt.wantErr)
+			}
+		})
+	}
+}
+
+// The mTLS labels travel together or not at all: the NPMplus schema refuses a
+// switch without a client CA, a bypass without an optional verification or an
+// authentication to bypass to, and a verification without TLS. Each combination
+// is checked where the label that asked for it is, so the error names it.
+func TestClientCACombinations(t *testing.T) {
+	t.Parallel()
+
+	proxy := func(labels map[string]string) Container {
+		all := map[string]string{
+			"npm.proxy.domains": "app.example.com",
+			"npm.proxy.port":    "80",
+		}
+		for k, v := range labels {
+			all[k] = v
+		}
+		return withLabels("mtls", all)
+	}
+
+	t.Run("parsed into the target", func(t *testing.T) {
+		t.Parallel()
+		res := Parse(proxy(map[string]string{
+			"npm.proxy.client_ca":          "name:Office VPN",
+			"npm.proxy.client_ca_optional": "true",
+		}), opts("npm"))
+		if len(res.Errors) > 0 {
+			t.Fatalf("errors = %v, want none", res.Errors)
+		}
+		target := res.Targets[0]
+		if want := (certs.Spec{Mode: certs.ModeName, Name: "Office VPN", Raw: "name:Office VPN"}); target.ClientCA != want {
+			t.Errorf("ClientCA = %+v, want %+v", target.ClientCA, want)
+		}
+		if !target.ClientCAOptional {
+			t.Error("ClientCAOptional = false, want true")
+		}
+		if target.ClientCABypassAuth {
+			t.Error("ClientCABypassAuth = true, want false")
+		}
+	})
+
+	tests := []struct {
+		name    string
+		labels  map[string]string
+		wantErr string
+	}{
+		{
+			name:    "optional without a client CA",
+			labels:  map[string]string{"npm.proxy.client_ca_optional": "true"},
+			wantErr: "npm.proxy.client_ca",
+		},
+		{
+			name:    "bypass without a client CA",
+			labels:  map[string]string{"npm.proxy.client_ca_bypass_auth": "true"},
+			wantErr: "npm.proxy.client_ca",
+		},
+		{
+			name: "bypass without optional verification",
+			labels: map[string]string{
+				"npm.proxy.client_ca": "7", "npm.proxy.client_ca_bypass_auth": "true",
+			},
+			wantErr: "client_ca_optional",
+		},
+		{
+			name: "bypass without an authentication",
+			labels: map[string]string{
+				"npm.proxy.client_ca": "7", "npm.proxy.client_ca_optional": "true",
+				"npm.proxy.client_ca_bypass_auth": "true",
+			},
+			wantErr: "auth_request",
+		},
+		{
+			name: "verification without TLS",
+			labels: map[string]string{
+				"npm.proxy.client_ca": "7", "npm.proxy.ssl.forced": "false",
+			},
+			wantErr: "ssl.forced",
+		},
+		{
+			name: "verification against plain HTTP",
+			labels: map[string]string{
+				"npm.proxy.client_ca": "7", "npm.proxy.certificate": "none",
+			},
+			wantErr: "certificate",
+		},
+		{
+			name:    "a client CA cannot be requested",
+			labels:  map[string]string{"npm.proxy.client_ca": "new"},
+			wantErr: "cannot be requested",
+		},
+		{
+			name: "bypass with everything it needs",
+			labels: map[string]string{
+				"npm.proxy.client_ca": "7", "npm.proxy.client_ca_optional": "true",
+				"npm.proxy.client_ca_bypass_auth": "true", "npm.proxy.auth_request": "authelia",
+			},
+			wantErr: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res := Parse(proxy(tt.labels), opts("npm"))
 			switch {
 			case tt.wantErr == "" && len(res.Errors) > 0:
 				t.Fatalf("unexpected errors: %v", res.Errors)

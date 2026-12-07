@@ -773,8 +773,16 @@ func (w *Worker) reconcileKind(ctx context.Context, kind npm.Kind, targets []*do
 				slog.String("key", key), slog.String("error", err.Error()))
 			continue
 		}
+		clientCA, err := w.resolveClientCA(target)
+		if err != nil {
+			out.result.Failed++
+			errs = append(errs, err)
+			log.Error("cannot resolve the client CA, skipping",
+				slog.String("key", key), slog.String("error", err.Error()))
+			continue
+		}
 
-		resource := BuildResource(target, certificate, w.opts.InstanceID, w.opts.LabelPrefix)
+		resource := BuildResource(target, certificate, clientCA, w.opts.InstanceID, w.opts.LabelPrefix)
 		if resource == nil {
 			out.result.Failed++
 			errs = append(errs, fmt.Errorf("%s: unsupported resource kind %q", target.Describe(), target.Kind))

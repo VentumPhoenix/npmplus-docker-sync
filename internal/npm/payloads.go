@@ -165,6 +165,7 @@ type proxyPayloadNPMplus struct {
 	AuthRequest         string `json:"npmplus_auth_request,omitempty"`
 	AuthRequestUpstream string `json:"npmplus_auth_request_upstream"`
 
+	*mtlsPayload
 	*npmplusColumns
 	Meta Meta `json:"meta,omitempty"`
 }
@@ -202,6 +203,57 @@ type npmplusColumns struct {
 	DNSProvider        string  `json:"npmplus_dns_provider,omitempty"`
 	DNSCredentials     string  `json:"npmplus_dns_provider_credentials,omitempty"`
 	PropagationSeconds *int    `json:"npmplus_propagation_seconds,omitempty"`
+}
+
+// The label names of the NPMplus mTLS fields, as UnsupportedByNPM reports them.
+const (
+	labelClientCA           = "client_ca"
+	labelClientCAOptional   = "client_ca_optional"
+	labelClientCABypassAuth = "client_ca_bypass_auth"
+)
+
+// mtlsPayload is the client-verification block of NPMplus: the client CA whose
+// certificates a host accepts, and whether a client without one is served
+// anyway. Embedded as a pointer, so a server without the fields - and a host
+// whose labels name no client CA - leaves all of them out.
+type mtlsPayload struct {
+	// ClientCA is left out when there is none. The schema types the property
+	// as an integer >= 1 or null, so 0 would be refused, and an omitted
+	// property keeps the stored value on an update - which is what a host
+	// whose labels name no client CA asks for (AdoptServerState keeps the one
+	// it has instead of fighting it).
+	ClientCA *int `json:"npmplus_mtls_certificate_id,omitempty"`
+	// ClientOptional serves a client that presents no valid client CA.
+	ClientOptional *Flag `json:"npmplus_mtls_verify_client_optional,omitempty"`
+	// BypassAuth lets such a client through to the forward authentication
+	// instead of refusing it at the TLS layer. Only a proxy host schema lists
+	// the property; the other kinds mention it in their conditional rules.
+	BypassAuth *Flag `json:"npmplus_mtls_bypass_auth_request,omitempty"`
+}
+
+// mtlsFor fills the client-verification block for a server that has it.
+//
+// The two switches travel with the client CA only: the schema makes
+// npmplus_mtls_verify_client_optional false whenever the id is null, and a
+// bypass without a CA and without optional verification is refused as well.
+// The labels are checked for that already (docker.validateMTLS); leaving them
+// out here keeps any other caller honest.
+func mtlsFor(d Dialect, kind Kind, certificateID int, optional, bypass Flag) *mtlsPayload {
+	if certificateID <= 0 || !d.Accepts(kind, fieldMTLSCertificateID) {
+		return nil
+	}
+	var block mtlsPayload
+	id := certificateID
+	block.ClientCA = &id
+	if d.Accepts(kind, fieldMTLSClientOptional) {
+		value := optional
+		block.ClientOptional = &value
+	}
+	if bool(bypass) && d.Accepts(kind, fieldMTLSBypassAuth) {
+		value := bypass
+		block.BypassAuth = &value
+	}
+	return &block
 }
 
 // Payload implements Resource.
@@ -296,6 +348,9 @@ func (h *ProxyHost) Payload(dialect Dialect) (any, error) {
 			AuthRequestUpstream: l.AuthRequestUpstream,
 		})
 	}
+	if err := h.checkMTLSBypassAuth(dialect); err != nil {
+		return nil, err
+	}
 	forward := h.forwardOptions()
 	return &proxyPayloadNPMplus{
 		DomainNames:           NormalizeDomains(h.DomainNames),
@@ -326,9 +381,39 @@ func (h *ProxyHost) Payload(dialect Dialect) (any, error) {
 		AuthRequest:         h.AuthRequest,
 		AuthRequestUpstream: forward.AuthRequestUpstream,
 
+		mtlsPayload:    mtlsFor(dialect, KindProxy, h.MTLSCertificateID, h.MTLSClientOptional, h.MTLSBypassAuth),
 		npmplusColumns: columnsFor(dialect, KindProxy, h.Meta, h.CertificateID),
 		Meta:           metaForWrite(dialect, KindProxy, h.Meta),
 	}, nil
+}
+
+// checkMTLSBypassAuth guards the one combination of the mTLS block the proxy
+// schema refuses: a bypass switch without a forward authentication to bypass
+// to. Its conditional rule names neither label, so it is checked here where
+// the error can say what is missing.
+func (h *ProxyHost) checkMTLSBypassAuth(d Dialect) error {
+	if !bool(h.MTLSBypassAuth) || !d.Accepts(KindProxy, fieldMTLSBypassAuth) {
+		return nil
+	}
+	if h.hasAuthRequest() {
+		return nil
+	}
+	return fmt.Errorf("npmplus_mtls_bypass_auth_request=true needs an auth_request on the host or one of its locations")
+}
+
+// hasAuthRequest reports whether the host or one of its locations runs a
+// forward authentication of its own. A location's "global" inherits the host's
+// and so proves nothing.
+func (h *ProxyHost) hasAuthRequest() bool {
+	if auth := strings.TrimSpace(h.AuthRequest); auth != "" && auth != "none" {
+		return true
+	}
+	for _, l := range h.Locations {
+		if auth := strings.TrimSpace(l.AuthRequest); auth != "" && auth != "none" && auth != AuthRequestGlobal {
+			return true
+		}
+	}
+	return false
 }
 
 // checkAccessListNames guards against writing a host without the protection
@@ -379,6 +464,7 @@ func (h *ProxyHost) npmplusOnly() []string {
 	if h.AuthRequestUpstream != "" {
 		out = append(out, "auth_request_upstream")
 	}
+	out = append(out, mtlsOnly(h.MTLSCertificateID, h.MTLSClientOptional, h.MTLSBypassAuth)...)
 	if h.LocationConfig != "" {
 		out = append(out, "location_config")
 	}
@@ -408,6 +494,9 @@ func (h *ProxyHost) stripPlus() {
 	h.XFrameOptions = ""
 	h.AuthRequest = ""
 	h.AuthRequestUpstream = ""
+	h.MTLSCertificateID = 0
+	h.MTLSClientOptional = false
+	h.MTLSBypassAuth = false
 	h.LocationConfig = ""
 	h.Meta.ClearDirectory()
 	for i := range h.Locations {
@@ -435,6 +524,7 @@ type redirectPayload struct {
 	HTTP3Support      *Flag         `json:"npmplus_http3_support,omitempty"`
 	BlockExploits     *Flag         `json:"block_exploits,omitempty"`
 	AdvancedConfig    string        `json:"advanced_config"`
+	*mtlsPayload
 	*npmplusColumns
 	Meta Meta `json:"meta,omitempty"`
 }
@@ -458,6 +548,7 @@ func (h *RedirectionHost) Payload(dialect Dialect) (any, error) {
 		HTTP2Support:      flagIf(dialect, KindRedirect, "http2_support", h.HTTP2Support),
 		BlockExploits:     flagIf(dialect, KindRedirect, "block_exploits", h.BlockExploits),
 		AdvancedConfig:    advancedFor(dialect, KindRedirect, h.Meta, h.ResourceKey(), h.AdvancedConfig),
+		mtlsPayload:       mtlsFor(dialect, KindRedirect, h.MTLSCertificateID, h.MTLSClientOptional, false),
 		npmplusColumns:    columnsFor(dialect, KindRedirect, h.Meta, h.CertificateID),
 		Meta:              metaForWrite(dialect, KindRedirect, h.Meta),
 	}
@@ -469,11 +560,16 @@ func (h *RedirectionHost) Payload(dialect Dialect) (any, error) {
 }
 
 // npmplusOnly implements the unsupportedFields interface.
-func (h *RedirectionHost) npmplusOnly() []string { return plusList(h.HTTP3Support, h.Meta) }
+func (h *RedirectionHost) npmplusOnly() []string {
+	return append(plusList(h.HTTP3Support, h.Meta),
+		mtlsOnly(h.MTLSCertificateID, h.MTLSClientOptional, false)...)
+}
 
 // stripPlus implements the plusStripper interface.
 func (h *RedirectionHost) stripPlus() {
 	h.HTTP3Support = false
+	h.MTLSCertificateID = 0
+	h.MTLSClientOptional = false
 	h.Meta.ClearDirectory()
 }
 
@@ -489,17 +585,25 @@ type streamPayloadNPMplus struct {
 	ForwardingPort string `json:"forwarding_port"`
 	TCPForwarding  Flag   `json:"tcp_forwarding"`
 	UDPForwarding  Flag   `json:"udp_forwarding"`
-	// NPMplus develop demands certificate_id: null on a stream that forwards
-	// UDP, while the releases only type the field as an integer and reject
-	// null. Leaving the field out is the one shape every schema accepts; the
-	// server applies its own default, which is "no certificate" for UDP.
-	CertificateID *int `json:"certificate_id,omitempty"`
+	// CertificateID is an id, or the literal "new" for a certificate request -
+	// which only a schema that admits it beside the id allows. The field is
+	// left out entirely for a stream that forwards UDP: NPMplus develop demands
+	// certificate_id: null there, while the releases only type the field as an
+	// integer and reject null. Leaving the field out is the one shape every
+	// schema accepts; the server applies its own default, which is "no
+	// certificate" for UDP.
+	CertificateID *CertificateID `json:"certificate_id,omitempty"`
+	// DomainNames are the ones the DNS-01 challenge of a certificate request
+	// runs for. A stream serves no domains of its own, and the schema demands
+	// them beside certificate_id "new".
+	DomainNames []string `json:"domain_names,omitempty"`
 	// ProxyProtocol is a ProxyProtocolLevel or, for the releases that type
 	// it so, a boolean; see proxyProtocolFor.
 	ProxyProtocol  any    `json:"npmplus_proxy_protocol_forwarding"`
 	ProxyTLS       Flag   `json:"npmplus_proxy_tls"`
 	AdvancedConfig string `json:"npmplus_advanced_config"`
 	Description    string `json:"npmplus_description"`
+	*mtlsPayload
 	*npmplusColumns
 	Meta Meta `json:"meta,omitempty"`
 }
@@ -540,22 +644,35 @@ func (s *Stream) Payload(dialect Dialect) (any, error) {
 		}, nil
 	}
 
-	// NPMplus never issues a certificate for a stream, so "new" has no
-	// meaning here and the schema types the field as a plain integer.
-	if s.CertificateID.New {
-		return nil, fmt.Errorf("certificate_id=%q is not supported for streams; reference an existing certificate id", CertificateNew)
+	// A stream can only ask for a certificate where the schema admits "new"
+	// beside the id. Naming the feature beats sending a shape the server
+	// refuses, and beats dropping the request silently.
+	if s.CertificateID.New && !dialect.SupportsStreamCertificateNew() {
+		return nil, fmt.Errorf("this nginx-plus cannot request a certificate for a stream; reference an existing one by id, domain or name")
 	}
-	// TLS and the PROXY protocol v1 work over TCP only; NPMplus refuses them
-	// for a stream that also forwards UDP. The labels are checked for this
-	// already (docker.validateStream), this keeps any other caller honest.
+	// TLS, client verification and the PROXY protocol v1 work over TCP only;
+	// NPMplus refuses them for a stream that also forwards UDP. The labels are
+	// checked for this already (docker.validateStream), this keeps any other
+	// caller honest.
 	if s.UDPForwarding {
 		switch {
-		case s.CertificateID.ID > 0, bool(s.ProxyTLS):
+		case !s.CertificateID.IsZero(), bool(s.ProxyTLS):
 			return nil, fmt.Errorf("a stream that forwards UDP cannot use TLS: certificate_id and npmplus_proxy_tls work over TCP only")
+		case s.MTLSCertificateID > 0:
+			return nil, fmt.Errorf("a stream that forwards UDP cannot verify clients: npmplus_mtls_certificate_id works over TCP only")
 		// On a server that only knows "on" and "off", 1 is "on", not v1.
 		case s.ProxyProtocol == 1 && dialect.TypeOf(KindStream, fieldProxyProtocol) != "boolean":
 			return nil, fmt.Errorf("a stream that forwards UDP cannot send the PROXY protocol v1; use v2")
 		}
+	}
+	// A certificate request runs its DNS-01 challenge for these domains, and
+	// the schema requires them beside certificate_id "new".
+	domains := NormalizeDomains(s.DomainNames)
+	if s.CertificateID.New && len(domains) == 0 {
+		return nil, fmt.Errorf("a certificate request for a stream needs the domains of its DNS challenge (npm.stream.domains)")
+	}
+	if !dialect.Accepts(KindStream, "domain_names") {
+		domains = nil
 	}
 	description := s.Description
 	if len(description) > MaxDescriptionLength {
@@ -563,10 +680,10 @@ func (s *Stream) Payload(dialect Dialect) (any, error) {
 	}
 	// A UDP stream carries no certificate (the guard above refuses one), and
 	// develop rejects the field with anything but null - so leave it out.
-	var certificate *int
+	var certificate *CertificateID
 	if !s.UDPForwarding {
-		id := s.CertificateID.ID
-		certificate = &id
+		value := s.CertificateID
+		certificate = &value
 	}
 	return &streamPayloadNPMplus{
 		IncomingPort:   s.IncomingPort.String(),
@@ -575,10 +692,12 @@ func (s *Stream) Payload(dialect Dialect) (any, error) {
 		TCPForwarding:  s.TCPForwarding,
 		UDPForwarding:  s.UDPForwarding,
 		CertificateID:  certificate,
+		DomainNames:    domains,
 		ProxyProtocol:  proxyProtocolFor(dialect, s.ProxyProtocol),
 		ProxyTLS:       s.ProxyTLS,
 		AdvancedConfig: advancedFor(dialect, KindStream, s.Meta, s.ResourceKey(), s.AdvancedConfig),
 		Description:    description,
+		mtlsPayload:    mtlsFor(dialect, KindStream, s.MTLSCertificateID, s.MTLSClientOptional, false),
 		npmplusColumns: columnsFor(dialect, KindStream, s.Meta, s.CertificateID),
 		Meta:           metaForWrite(dialect, KindStream, s.Meta),
 	}, nil
@@ -593,12 +712,16 @@ func (s *Stream) npmplusOnly() []string {
 	if s.ProxyTLS {
 		out = append(out, "proxy_tls")
 	}
+	if len(s.DomainNames) > 0 {
+		out = append(out, "domains")
+	}
 	if s.AdvancedConfig != "" {
 		out = append(out, "advanced_config")
 	}
 	if s.Description != "" {
 		out = append(out, "description")
 	}
+	out = append(out, mtlsOnly(s.MTLSCertificateID, s.MTLSClientOptional, false)...)
 	if s.Meta.Directory() != "" {
 		out = append(out, "group")
 	}
@@ -609,8 +732,11 @@ func (s *Stream) npmplusOnly() []string {
 func (s *Stream) stripPlus() {
 	s.ProxyProtocol = 0
 	s.ProxyTLS = false
+	s.DomainNames = nil
 	s.AdvancedConfig = ""
 	s.Description = ""
+	s.MTLSCertificateID = 0
+	s.MTLSClientOptional = false
 	s.Meta.ClearDirectory()
 }
 
@@ -627,6 +753,7 @@ type deadPayload struct {
 	HTTP2Support   *Flag         `json:"http2_support,omitempty"`
 	HTTP3Support   *Flag         `json:"npmplus_http3_support,omitempty"`
 	AdvancedConfig string        `json:"advanced_config"`
+	*mtlsPayload
 	*npmplusColumns
 	Meta Meta `json:"meta,omitempty"`
 }
@@ -645,6 +772,7 @@ func (h *DeadHost) Payload(dialect Dialect) (any, error) {
 		HSTSSubdomains: h.HSTSSubdomains,
 		HTTP2Support:   flagIf(dialect, KindDead, "http2_support", h.HTTP2Support),
 		AdvancedConfig: advancedFor(dialect, KindDead, h.Meta, h.ResourceKey(), h.AdvancedConfig),
+		mtlsPayload:    mtlsFor(dialect, KindDead, h.MTLSCertificateID, h.MTLSClientOptional, false),
 		npmplusColumns: columnsFor(dialect, KindDead, h.Meta, h.CertificateID),
 		Meta:           metaForWrite(dialect, KindDead, h.Meta),
 	}
@@ -656,11 +784,16 @@ func (h *DeadHost) Payload(dialect Dialect) (any, error) {
 }
 
 // npmplusOnly implements the unsupportedFields interface.
-func (h *DeadHost) npmplusOnly() []string { return plusList(h.HTTP3Support, h.Meta) }
+func (h *DeadHost) npmplusOnly() []string {
+	return append(plusList(h.HTTP3Support, h.Meta),
+		mtlsOnly(h.MTLSCertificateID, h.MTLSClientOptional, false)...)
+}
 
 // stripPlus implements the plusStripper interface.
 func (h *DeadHost) stripPlus() {
 	h.HTTP3Support = false
+	h.MTLSCertificateID = 0
+	h.MTLSClientOptional = false
 	h.Meta.ClearDirectory()
 }
 
@@ -677,6 +810,22 @@ func plusList(http3 Flag, meta Meta) []string {
 	}
 	if meta.Directory() != "" {
 		out = append(out, "group")
+	}
+	return out
+}
+
+// mtlsOnly is the NPMplus-only report of a client-verification block. Only a
+// proxy host schema lists the bypass switch, so the other kinds pass false.
+func mtlsOnly(certificateID int, optional, bypass Flag) []string {
+	var out []string
+	if certificateID > 0 {
+		out = append(out, labelClientCA)
+	}
+	if optional {
+		out = append(out, labelClientCAOptional)
+	}
+	if bool(bypass) {
+		out = append(out, labelClientCABypassAuth)
 	}
 	return out
 }
@@ -781,6 +930,7 @@ func (h *ProxyHost) conform(d Dialect) {
 	h.BlockExploits = keepIf(d, KindProxy, "block_exploits", h.BlockExploits)
 	h.CachingEnabled = keepIf(d, KindProxy, "caching_enabled", h.CachingEnabled)
 	h.AllowWebsocketUpgrade = keepIf(d, KindProxy, "allow_websocket_upgrade", h.AllowWebsocketUpgrade)
+	conformMTLS(d, KindProxy, &h.MTLSCertificateID, &h.MTLSClientOptional, &h.MTLSBypassAuth)
 	// The location config of the releases with the meta object: gone when
 	// NPMplus retired that object, and its name taken over by the advanced
 	// config once the location columns were renamed.
@@ -797,6 +947,7 @@ func (h *RedirectionHost) conform(d Dialect) {
 	h.ForwardScheme = keepSchemeFor(d, h.ForwardScheme)
 	h.HTTP2Support = keepIf(d, KindRedirect, "http2_support", h.HTTP2Support)
 	h.BlockExploits = keepIf(d, KindRedirect, "block_exploits", h.BlockExploits)
+	conformMTLS(d, KindRedirect, &h.MTLSCertificateID, &h.MTLSClientOptional, nil)
 }
 
 // conform implements conformer.
@@ -807,6 +958,12 @@ func (s *Stream) conform(d Dialect) {
 	if d.TypeOf(KindStream, fieldProxyProtocol) == "boolean" && s.ProxyProtocol > 1 {
 		s.ProxyProtocol = 1
 	}
+	// The challenge domains are a property only the releases that can issue
+	// for a stream list, and so is the client-verification block.
+	if !d.Accepts(KindStream, "domain_names") {
+		s.DomainNames = nil
+	}
+	conformMTLS(d, KindStream, &s.MTLSCertificateID, &s.MTLSClientOptional, nil)
 }
 
 // proxyProtocolFor writes the stream's proxy protocol in the type the server
@@ -823,6 +980,7 @@ func proxyProtocolFor(d Dialect, level ProxyProtocolLevel) any {
 func (h *DeadHost) conform(d Dialect) {
 	h.OwnerMarker = Flag(d.CarriesMarker(KindDead))
 	h.HTTP2Support = keepIf(d, KindDead, "http2_support", h.HTTP2Support)
+	conformMTLS(d, KindDead, &h.MTLSCertificateID, &h.MTLSClientOptional, nil)
 }
 
 // keepSchemeFor spells "keep the request's scheme" the way the server needs
@@ -886,6 +1044,21 @@ func keepIf(d Dialect, kind Kind, field string, value Flag) Flag {
 		return false
 	}
 	return value
+}
+
+// conformMTLS clears a client-verification block the server does not store.
+// Without it a desired state that carries one would differ from the live
+// resource - which cannot have one - on every single run. bypass is nil for the
+// kinds whose schema knows no such switch.
+func conformMTLS(d Dialect, kind Kind, id *int, optional, bypass *Flag) {
+	if d.Accepts(kind, fieldMTLSCertificateID) {
+		return
+	}
+	*id = 0
+	*optional = false
+	if bypass != nil {
+		*bypass = false
+	}
 }
 
 // flagIf returns the switch for the request body, or nil to leave it out.

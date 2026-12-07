@@ -146,6 +146,10 @@ const (
 	ProxyProtocol = "proxy_protocol"
 	ProxyTLS      = "proxy_tls"
 	Description   = "description"
+
+	ClientCA           = "client_ca"
+	ClientCAOptional   = "client_ca_optional"
+	ClientCABypassAuth = "client_ca_bypass_auth"
 )
 
 // Enum values.
@@ -202,6 +206,8 @@ func certificateField() Field {
 func sslFields() []Field {
 	return []Field{
 		certificateField(),
+		clientCAField(),
+		clientCAOptionalField(),
 		{
 			Name: SSLForced, Aliases: []string{"ssl.force", "force_ssl", "ssl_forced"},
 			Type: TypeBool, Default: Auto, APIField: "ssl_forced",
@@ -227,6 +233,51 @@ func sslFields() []Field {
 			Type: TypeBool, Default: "false", APIField: "hsts_subdomains",
 			Doc: "extend HSTS to all subdomains",
 		},
+	}
+}
+
+// clientCAField is the NPMplus client CA (mTLS): the certificate whose
+// clients must present it. NPMplus keeps client CAs in the same collection as
+// the server certificates, tagged with provider "mtls", which is what the
+// sync resolves ids, names and domains against.
+func clientCAField() Field {
+	return Field{
+		Name:     ClientCA,
+		Aliases:  []string{"ssl.client_ca", "mtls.certificate", "mtls_ca", "client_ca_id"},
+		Type:     TypeCertificate,
+		APIField: "npmplus_mtls_certificate_id",
+		Plus:     true,
+		Doc:      "client CA id, a domain or `name:<nice name>`; `none` detaches one (NPMplus mTLS)",
+	}
+}
+
+// clientCAOptionalField makes the client verification of the mTLS block
+// optional: clients without a valid client CA are served instead of refused.
+func clientCAOptionalField() Field {
+	return Field{
+		Name:     ClientCAOptional,
+		Aliases:  []string{"ssl.client_ca_optional", "mtls.verify_optional", "client_verify_optional"},
+		Type:     TypeBool,
+		Default:  "false",
+		APIField: "npmplus_mtls_verify_client_optional",
+		Plus:     true,
+		Doc:      "serve clients without a valid client CA instead of refusing them; needs client_ca",
+	}
+}
+
+// clientCABypassAuthField lets clients without a client CA through to the
+// forward authentication instead of refusing them at the TLS layer. The
+// server schema requires a client CA, optional verification and an
+// auth_request beside it. Proxy hosts only.
+func clientCABypassAuthField() Field {
+	return Field{
+		Name:     ClientCABypassAuth,
+		Aliases:  []string{"ssl.client_ca_bypass_auth", "mtls.bypass_auth"},
+		Type:     TypeBool,
+		Default:  "false",
+		APIField: "npmplus_mtls_bypass_auth_request",
+		Plus:     true,
+		Doc:      "let clients without a client CA reach auth_request; needs client_ca, client_ca_optional and auth_request",
 	}
 }
 
@@ -381,6 +432,7 @@ func proxyFields() []Field {
 			Type: TypeString, APIField: "npmplus_auth_request_upstream", Plus: true,
 			Doc: "address of the auth service; needs auth_request",
 		},
+		clientCABypassAuthField(),
 		{
 			Name: AuthRequestFallback, Aliases: []string{"auth.fallback"},
 			Type: TypeEnum, Enum: AuthRequestFallbackValues, Default: AuthFallbackClosed,
@@ -482,7 +534,8 @@ func redirectFields() []Field {
 }
 
 func streamFields() []Field {
-	return []Field{
+	out := make([]Field, 0, 22)
+	out = append(out, []Field{
 		{
 			Name: IncomingPort, Aliases: []string{"port", "listen_port", "incoming.port", "listen"},
 			Type: TypePort, APIField: "incoming_port",
@@ -543,11 +596,22 @@ func streamFields() []Field {
 		{
 			Name: Certificate, Aliases: []string{"certificate_id", "cert", "ssl", "ssl.certificate", "ssl.certificate.id"},
 			Type: TypeCertificate, Default: Auto, APIField: "certificate_id",
-			Doc: "auto, a certificate id, a domain or `name:<nice name>`",
+			Doc: "auto, a certificate id, a domain, `name:<nice name>` or `new` (a request NPMplus answers with a DNS challenge)",
 		},
+		{
+			// A stream has no domain names of its own; these are the ones the
+			// DNS-01 challenge of a certificate request runs for.
+			Name: Domains, Aliases: []string{"domain", "domain_names", "certificate.domains"},
+			Type: TypeDomains, APIField: "domain_names", Plus: true,
+			Doc: "domains of the DNS challenge when requesting a certificate (`certificate: new`); wildcards allowed",
+		},
+		clientCAField(),
+		clientCAOptionalField(),
 		enabledField(),
 		groupField(),
-	}
+	}...)
+	out = append(out, letsencryptFields()...)
+	return out
 }
 
 func deadFields() []Field {

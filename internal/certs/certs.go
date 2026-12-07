@@ -262,6 +262,70 @@ func Resolve(spec Spec, domains []string, list []npm.Certificate, opts Options) 
 	return sel, nil
 }
 
+// ResolveClientCA turns a `client_ca` label into a certificate id of the
+// client CAs - the entries with provider "mtls" - of the certificate list.
+//
+// Unlike the server certificate there is no automatic pick and no stability
+// rule: an unset label means "no client CA", and every other mode has to name
+// a client CA that exists. An id that is not in the list, a name nothing
+// carries or a deleted entry is an error, never a silent drop.
+func ResolveClientCA(spec Spec, list []npm.Certificate) (int, error) {
+	switch spec.Mode {
+	case ModeAuto, ModeNone:
+		return 0, nil
+	case ModeNew:
+		return 0, fmt.Errorf("a client CA cannot be requested; import one in nginx-plus and reference it by id, domain or name")
+	case ModeID:
+		if spec.ID == 0 {
+			return 0, nil
+		}
+		if len(list) == 0 {
+			// Nothing to verify against (the list has never arrived); the id
+			// is what the label asked for, so it travels as it is.
+			return spec.ID, nil
+		}
+		c := certByID(list, spec.ID)
+		switch {
+		case c.ID == 0:
+			return 0, fmt.Errorf("no certificate with id %d", spec.ID)
+		case bool(c.IsDeleted):
+			return 0, fmt.Errorf("certificate %d is deleted", spec.ID)
+		case !isClientCA(c):
+			return 0, fmt.Errorf("certificate %d is not a client CA (provider %q)", spec.ID, c.Provider)
+		}
+		return spec.ID, nil
+	case ModeName:
+		for _, c := range byID(list) {
+			if isClientCA(c) && !bool(c.IsDeleted) && strings.EqualFold(strings.TrimSpace(c.NiceName), spec.Name) {
+				return c.ID, nil
+			}
+		}
+		return 0, fmt.Errorf("no client CA named %q", spec.Name)
+	case ModeDomain:
+		var bestID int
+		var bestClass Class
+		for _, c := range byID(list) {
+			if !isClientCA(c) || bool(c.IsDeleted) {
+				continue
+			}
+			if class := classify(c, []string{spec.Domain}); class != ClassNone && (bestID == 0 || class < bestClass) {
+				bestID, bestClass = c.ID, class
+			}
+		}
+		if bestID == 0 {
+			return 0, fmt.Errorf("no client CA covers %q", spec.Domain)
+		}
+		return bestID, nil
+	}
+	return 0, nil
+}
+
+// isClientCA reports whether a certificate entry is one of NPMplus' client
+// CAs rather than a server certificate.
+func isClientCA(c npm.Certificate) bool {
+	return strings.EqualFold(strings.TrimSpace(c.Provider), "mtls")
+}
+
 // best returns the highest ranked certificate that covers every domain.
 func best(domains []string, list []npm.Certificate, opts Options) (Selection, bool) {
 	now := opts.Now

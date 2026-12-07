@@ -387,7 +387,7 @@ func deadTarget(name, domain string) *docker.Target {
 // managed builds a live resource as this tool would have created it on
 // NPMplus: ownership in the meta object and in the marker.
 func managed(id int, target *docker.Target) npm.Resource {
-	r := BuildResource(target, targetCertificate(target), "", "npm")
+	r := BuildResource(target, targetCertificate(target), 0, "", "npm")
 	npm.Conform(r, npm.Dialect{Flavour: npm.FlavourNPMplus})
 	r.SetResourceID(id)
 	return r
@@ -1024,7 +1024,7 @@ func TestBuildResourceStampsOwnership(t *testing.T) {
 		deadTarget("parked", "parked.example.com"),
 	} {
 		t.Run(string(target.Kind), func(t *testing.T) {
-			resource := BuildResource(target, targetCertificate(target), "", "npm")
+			resource := BuildResource(target, targetCertificate(target), 0, "", "npm")
 			if resource == nil {
 				t.Fatal("BuildResource() = nil")
 			}
@@ -1059,7 +1059,7 @@ func TestBuildResourceLetsEncryptMeta(t *testing.T) {
 	target.DNSCredentials = "dns_cloudflare_api_token=secret"
 	target.PropagationSeconds = 60
 
-	meta := BuildResource(target, targetCertificate(target), "", "npm").ResourceMeta()
+	meta := BuildResource(target, targetCertificate(target), 0, "", "npm").ResourceMeta()
 	if meta["letsencrypt_email"] != "admin@example.com" || meta["letsencrypt_agree"] != true {
 		t.Errorf("meta = %+v, want the letsencrypt label values", meta)
 	}
@@ -1075,7 +1075,7 @@ func TestReconcileRedthOwnership(t *testing.T) {
 	t.Parallel()
 
 	redth := func(id int, target *docker.Target) npm.Resource {
-		r := BuildResource(target, targetCertificate(target), "", "npm")
+		r := BuildResource(target, targetCertificate(target), 0, "", "npm")
 		r.SetResourceID(id)
 		meta := r.ResourceMeta()
 		meta[npm.MetaManagedBy] = npm.RedthManagedByValue
@@ -1341,7 +1341,7 @@ func TestSSLNormalisationMatchesTheServer(t *testing.T) {
 			forced := tt.forced
 			target.SSLForced, target.HSTSEnabled, target.HSTSSubdomains = &forced, tt.hsts, tt.hstsSub
 
-			host, ok := BuildResource(target, tt.certificate, "", "npm").(*npm.ProxyHost)
+			host, ok := BuildResource(target, tt.certificate, 0, "", "npm").(*npm.ProxyHost)
 			if !ok {
 				t.Fatal("BuildResource() did not return a proxy host")
 			}

@@ -226,7 +226,7 @@ func decodeRow(kind npm.Kind, id int, row map[string]any) (npm.Resource, error) 
 // object only, no marker.
 func legacyRow(t *testing.T, target *docker.Target, dialect npm.Dialect) map[string]any {
 	t.Helper()
-	r := BuildResource(target, targetCertificate(target), "", "npm")
+	r := BuildResource(target, targetCertificate(target), 0, "", "npm")
 	payload, err := r.Payload(dialect)
 	if err != nil {
 		t.Fatalf("Payload() error: %v", err)

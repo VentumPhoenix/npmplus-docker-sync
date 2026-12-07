@@ -50,6 +50,15 @@ func buildTarget(c Container, opts ParseOptions, key entryKey, f fieldSet) (*Tar
 	if t.Group, err = groupSpec(f); err != nil {
 		return nil, err
 	}
+	if t.ClientCA, err = clientCASpec(f); err != nil {
+		return nil, err
+	}
+	if t.ClientCAOptional, err = f.boolean(fields.ClientCAOptional); err != nil {
+		return nil, err
+	}
+	if t.ClientCABypassAuth, err = f.boolean(fields.ClientCABypassAuth); err != nil {
+		return nil, err
+	}
 
 	t.LetsEncryptEmail = f.string(fields.LEEmail)
 	if t.LetsEncryptAgree, err = f.boolean(fields.LEAgree); err != nil {
@@ -81,6 +90,9 @@ func buildTarget(c Container, opts ParseOptions, key entryKey, f fieldSet) (*Tar
 	}
 
 	if err := validateCertificate(t, f); err != nil {
+		return nil, err
+	}
+	if err := validateMTLS(t, f); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -115,7 +127,7 @@ func explicitFields(kind npm.Kind, f fieldSet) []string {
 }
 
 func buildProxy(t *Target, c Container, opts ParseOptions, f fieldSet) error {
-	domains, err := f.domains(fields.Domains)
+	domains, err := f.domains()
 	if err != nil {
 		return err
 	}
@@ -244,6 +256,23 @@ func certificateSpec(f fieldSet) (certs.Spec, error) {
 	spec, err := certs.ParseSpec(f.string(fields.Certificate))
 	if err != nil {
 		return certs.Spec{}, fmt.Errorf("%s: %w", f.source(fields.Certificate), err)
+	}
+	return spec, nil
+}
+
+// clientCASpec parses the `client_ca` label (or its default).
+//
+// A request is refused here rather than when the certificate list is consulted:
+// NPMplus issues server certificates only, so "new" can never become a client
+// CA, and the label that asked for it is the one worth naming.
+func clientCASpec(f fieldSet) (certs.Spec, error) {
+	spec, err := certs.ParseSpec(f.string(fields.ClientCA))
+	if err != nil {
+		return certs.Spec{}, fmt.Errorf("%s: %w", f.source(fields.ClientCA), err)
+	}
+	if spec.Mode == certs.ModeNew {
+		return certs.Spec{}, fmt.Errorf("%s: a client CA cannot be requested - import one in nginx-plus and reference it by id, domain or name",
+			f.source(fields.ClientCA))
 	}
 	return spec, nil
 }
@@ -529,7 +558,7 @@ func locationLabels(f fieldSet, n int, values map[string]string) map[string]stri
 }
 
 func buildRedirect(t *Target, f fieldSet) error {
-	domains, err := f.domains(fields.Domains)
+	domains, err := f.domains()
 	if err != nil {
 		return err
 	}
@@ -637,6 +666,9 @@ func buildStream(t *Target, c Container, opts ParseOptions, f fieldSet) error {
 	if t.ProxyTLS, err = f.boolean(fields.ProxyTLS); err != nil {
 		return err
 	}
+	if t.StreamDomains, err = f.domains(); err != nil {
+		return err
+	}
 	if err := validateStream(t, f); err != nil {
 		return err
 	}
@@ -651,20 +683,19 @@ func buildStream(t *Target, c Container, opts ParseOptions, f fieldSet) error {
 	return nil
 }
 
-// validateStream rejects what NPMplus refuses for a stream: a certificate
-// request (a stream has no domain to request one for), and TLS or the PROXY
-// protocol v1 together with UDP forwarding - both work over TCP only.
+// validateStream rejects what NPMplus refuses for a stream: TLS, client
+// verification or the PROXY protocol v1 together with UDP forwarding - all
+// three work over TCP only.
 //
-// A certificate that only comes from a configured default (e.g. a global
-// NPM_DEFAULT_CERTIFICATE) is dropped for such a stream instead: the default
-// was meant for the hosts, not for this stream.
+// A certificate request stays legal: the releases that can issue for a stream
+// answer it with a DNS challenge over npm.stream.domains, and the payload names
+// the ones that cannot. What only comes from a configured default (e.g. a
+// global NPM_DEFAULT_CERTIFICATE, or a client CA from NPM_DEFAULT_CLIENT_CA)
+// is dropped for such a stream instead: the default was meant for the hosts,
+// not for this stream.
 func validateStream(t *Target, f fieldSet) error {
 	labelled := f.has(fields.Certificate)
-	if t.Certificate.Mode == certs.ModeNew {
-		if labelled {
-			return fmt.Errorf("%s: a stream cannot request a certificate - create it in NPM and reference it by id or name",
-				f.source(fields.Certificate))
-		}
+	if t.Certificate.Mode == certs.ModeNew && !labelled && len(t.StreamDomains) == 0 {
 		t.Certificate = certs.Spec{Mode: certs.ModeNone}
 	}
 	if !t.UDPForwarding {
@@ -685,11 +716,26 @@ func validateStream(t *Target, f fieldSet) error {
 		}
 		t.Certificate = certs.Spec{Mode: certs.ModeNone}
 	}
+	if hasClientCA(t) {
+		if f.has(fields.ClientCA) {
+			return fmt.Errorf("%s: client verification works over TCP only - a stream that forwards UDP cannot verify clients",
+				f.source(fields.ClientCA))
+		}
+		t.ClientCA = certs.Spec{Mode: certs.ModeNone}
+		t.ClientCAOptional = false
+		t.ClientCABypassAuth = false
+	}
 	return nil
 }
 
+// hasClientCA reports whether the target names a client CA, by label or by the
+// environment default behind it.
+func hasClientCA(t *Target) bool {
+	return t.ClientCA.Mode != certs.ModeAuto && t.ClientCA.Mode != certs.ModeNone
+}
+
 func buildDead(t *Target, f fieldSet) error {
-	domains, err := f.domains(fields.Domains)
+	domains, err := f.domains()
 	if err != nil {
 		return err
 	}
@@ -876,4 +922,61 @@ func validateCertificate(t *Target, f fieldSet) error {
 			f.source(fields.SSLForced), f.source(fields.Certificate))
 	}
 	return nil
+}
+
+// validateMTLS rejects the combinations of the NPMplus mTLS block its schema
+// refuses. The server states them as conditional rules whose message names
+// neither label, so they are checked where the label that asked for them is.
+func validateMTLS(t *Target, f fieldSet) error {
+	if !hasClientCA(t) {
+		// Both switches soften a verification this host does not run, and the
+		// schema makes npmplus_mtls_verify_client_optional false whenever the
+		// client CA is null.
+		switch {
+		case t.ClientCAOptional:
+			return fmt.Errorf("%s softens a client verification this host does not have; set %s as well",
+				f.source(fields.ClientCAOptional), f.name(fields.ClientCA))
+		case t.ClientCABypassAuth:
+			return fmt.Errorf("%s lets clients past a verification this host does not have; set %s as well",
+				f.source(fields.ClientCABypassAuth), f.name(fields.ClientCA))
+		}
+		return nil
+	}
+	if t.Certificate.Mode == certs.ModeNone {
+		return fmt.Errorf("%s verifies clients against a certificate, but %s is none",
+			f.source(fields.ClientCA), f.source(fields.Certificate))
+	}
+	// A client is verified at the TLS layer, so the schema demands ssl_forced
+	// beside a client CA whose verification is not optional.
+	if t.SSLForced != nil && !*t.SSLForced {
+		return fmt.Errorf("%s verifies clients at the TLS layer, but %s is false",
+			f.source(fields.ClientCA), f.source(fields.SSLForced))
+	}
+	if !t.ClientCABypassAuth {
+		return nil
+	}
+	switch {
+	case !t.ClientCAOptional:
+		return fmt.Errorf("%s needs %s=true: the server only lets a client through to the auth request when the verification is optional",
+			f.source(fields.ClientCABypassAuth), f.name(fields.ClientCAOptional))
+	case !hasAuthRequest(t):
+		return fmt.Errorf("%s needs %s on the host or on one of its locations to bypass to",
+			f.source(fields.ClientCABypassAuth), f.name(fields.AuthRequest))
+	}
+	return nil
+}
+
+// hasAuthRequest reports whether the target runs a forward authentication of
+// its own that the mTLS bypass switch could bypass to. A location's "global"
+// inherits the host's and so proves nothing.
+func hasAuthRequest(t *Target) bool {
+	if auth := strings.ToLower(strings.TrimSpace(t.AuthRequest)); auth != "" && auth != "none" {
+		return true
+	}
+	for _, l := range t.Locations {
+		if auth := strings.ToLower(strings.TrimSpace(l.AuthRequest)); auth != "" && auth != "none" && auth != "global" {
+			return true
+		}
+	}
+	return false
 }

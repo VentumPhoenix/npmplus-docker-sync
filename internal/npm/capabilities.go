@@ -23,6 +23,30 @@ type Property struct {
 	// Enum lists the allowed values, nil when any value of the type is.
 	// Strings are kept as they are, other values as their JSON text.
 	Enum []string
+	// AllowsNew reports that the property accepts the literal string "new",
+	// next to (or instead of) its other values - the certificate_id of the
+	// releases that can request a fresh certificate.
+	AllowsNew bool
+}
+
+// The mTLS properties of NPMplus. They arrived with the release after the one
+// that moved the meta object into columns, so no built-in knowledge can name
+// a version that has them: only the server's own schema can. Without a schema
+// the tool leaves them out rather than send fields a release may not know.
+const (
+	fieldMTLSCertificateID  = "npmplus_mtls_certificate_id"
+	fieldMTLSClientOptional = "npmplus_mtls_verify_client_optional"
+	fieldMTLSBypassAuth     = "npmplus_mtls_bypass_auth_request" //nolint:gosec // a property name, not a credential
+)
+
+// isMTLSField reports whether field is one of the NPMplus mTLS properties.
+func isMTLSField(field string) bool {
+	switch strings.TrimPrefix(field, "locations/") {
+	case fieldMTLSCertificateID, fieldMTLSClientOptional, fieldMTLSBypassAuth:
+		return true
+	default:
+		return false
+	}
 }
 
 // legacyProxySwitches are the proxy host switches NPMplus retired together
@@ -160,6 +184,10 @@ func (d Dialect) assumes(kind Kind, field string) bool {
 		return !d.SwitchesRenamed
 	case field == fieldDNSChallenge:
 		return false
+	// The mTLS properties are newer than any release whose schema the tool
+	// has not seen: only a server that lists them may be sent them.
+	case isMTLSField(field):
+		return false
 	case slices.Contains(columnFields, field):
 		return retired
 	case kind == KindProxy && slices.Contains(legacyProxySwitches, field):
@@ -252,9 +280,12 @@ func isItemPath(base, path string) bool {
 
 // schemaProperty is the part of a JSON schema property this tool reads.
 type schemaProperty struct {
-	Type  json.RawMessage   `json:"type"`
-	Enum  []json.RawMessage `json:"enum"`
-	Items struct {
+	Type    json.RawMessage   `json:"type"`
+	Enum    []json.RawMessage `json:"enum"`
+	Const   json.RawMessage   `json:"const"`
+	Pattern string            `json:"pattern"`
+	AnyOf   []schemaProperty  `json:"anyOf"`
+	Items   struct {
 		Properties map[string]schemaProperty `json:"properties"`
 	} `json:"items"`
 }
@@ -269,7 +300,22 @@ func (p schemaProperty) property() Property {
 		}
 		out.Enum = append(out.Enum, text)
 	}
+	out.AllowsNew = p.allowsNew()
+	for _, branch := range p.AnyOf {
+		if branch.allowsNew() {
+			out.AllowsNew = true
+		}
+	}
 	return out
+}
+
+// allowsNew reports whether this property (or one of the ones an anyOf joins)
+// admits the literal string "new", as a const or as a pattern.
+func (p schemaProperty) allowsNew() bool {
+	if string(p.Const) == `"`+CertificateNew+`"` {
+		return true
+	}
+	return p.Pattern == "^"+CertificateNew+"$"
 }
 
 // requestFields reads the top level properties of an operation's JSON request

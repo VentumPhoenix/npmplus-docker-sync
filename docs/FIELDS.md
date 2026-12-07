@@ -65,6 +65,9 @@ and do not end up in any API field.
 | `block_exploits` | bool | `true` | block common exploit patterns (not offered in NPMplus releases without the meta object) | `block_common_exploits`, `exploits` | `NPM_PROXY_BLOCK_EXPLOITS` | `block_exploits` |
 | `caching` | bool | `false` | cache static assets (can break dynamic content; not offered in NPMplus releases without the meta object) | `cache`, `caching_enabled` | `NPM_PROXY_CACHING` | `caching_enabled` |
 | `certificate` | certificate | `auto` | auto, a certificate id, a domain, `name:<nice name>`, `new` or `none` | `certificate_id`, `cert`, `ssl.certificate`, `ssl.certificate.id`, `ssl.cert` | `NPM_PROXY_CERTIFICATE` | `certificate_id` |
+| `client_ca` **+** | certificate | — | client CA id, a domain or `name:<nice name>`; `none` detaches one (NPMplus mTLS) | `ssl.client_ca`, `mtls.certificate`, `mtls_ca`, `client_ca_id` | `NPM_PROXY_CLIENT_CA` | `npmplus_mtls_certificate_id` |
+| `client_ca_bypass_auth` **+** | bool | `false` | let clients without a client CA reach auth_request; needs client_ca, client_ca_optional and auth_request | `ssl.client_ca_bypass_auth`, `mtls.bypass_auth` | `NPM_PROXY_CLIENT_CA_BYPASS_AUTH` | `npmplus_mtls_bypass_auth_request` |
+| `client_ca_optional` **+** | bool | `false` | serve clients without a valid client CA instead of refusing them; needs client_ca | `ssl.client_ca_optional`, `mtls.verify_optional`, `client_verify_optional` | `NPM_PROXY_CLIENT_CA_OPTIONAL` | `npmplus_mtls_verify_client_optional` |
 | `crowdsec_appsec` **+** | bool | `true` | run requests through the CrowdSec AppSec component | `crowdsec`, `appsec` | `NPM_PROXY_CROWDSEC_APPSEC` | `npmplus_crowdsec_appsec` |
 | `domains` | domains | — | domain names served by this resource (required) | `domain`, `domain_names`, `domain_name` | `NPM_PROXY_DOMAINS` | `domain_names` |
 | `enabled` | bool | `true` | switch this resource off in NPM without deleting it (create/update still runs) | `enable` | `NPM_PROXY_ENABLED` | `enabled` |
@@ -101,6 +104,8 @@ and do not end up in any API field.
 | `advanced_config` | string | — | nginx snippet inserted into the server block, below the ownership marker line | `advanced`, `custom_config`, `advanced.config` | `NPM_REDIRECT_ADVANCED_CONFIG` | `advanced_config` |
 | `block_exploits` | bool | `true` | block common exploit patterns (not offered in NPMplus releases without the meta object) | `block_common_exploits`, `exploits` | `NPM_REDIRECT_BLOCK_EXPLOITS` | `block_exploits` |
 | `certificate` | certificate | `auto` | auto, a certificate id, a domain, `name:<nice name>`, `new` or `none` | `certificate_id`, `cert`, `ssl.certificate`, `ssl.certificate.id`, `ssl.cert` | `NPM_REDIRECT_CERTIFICATE` | `certificate_id` |
+| `client_ca` **+** | certificate | — | client CA id, a domain or `name:<nice name>`; `none` detaches one (NPMplus mTLS) | `ssl.client_ca`, `mtls.certificate`, `mtls_ca`, `client_ca_id` | `NPM_REDIRECT_CLIENT_CA` | `npmplus_mtls_certificate_id` |
+| `client_ca_optional` **+** | bool | `false` | serve clients without a valid client CA instead of refusing them; needs client_ca | `ssl.client_ca_optional`, `mtls.verify_optional`, `client_verify_optional` | `NPM_REDIRECT_CLIENT_CA_OPTIONAL` | `npmplus_mtls_verify_client_optional` |
 | `domains` | domains | — | domain names served by this resource (required) | `domain`, `domain_names`, `domain_name`, `host`, `hosts` | `NPM_REDIRECT_DOMAINS` | `domain_names` |
 | `enabled` | bool | `true` | switch this resource off in NPM without deleting it (create/update still runs) | `enable` | `NPM_REDIRECT_ENABLED` | `enabled` |
 | `forward_domain` | string | — | domain to redirect to (required) | `forward_domain_name`, `to`, `target`, `destination` | `NPM_REDIRECT_FORWARD_DOMAIN` | `forward_domain_name` |
@@ -125,13 +130,22 @@ and do not end up in any API field.
 | Label | Type | Default | What it does | Aliases | Environment | API field |
 |---|---|---|---|---|---|---|
 | `advanced_config` **+** | string | — | nginx snippet inserted into the stream block, below the ownership marker line | `advanced`, `custom_config`, `advanced.config` | `NPM_STREAM_ADVANCED_CONFIG` | `npmplus_advanced_config` |
-| `certificate` | certificate | `auto` | auto, a certificate id, a domain or `name:<nice name>` | `certificate_id`, `cert`, `ssl`, `ssl.certificate`, `ssl.certificate.id` | `NPM_STREAM_CERTIFICATE` | `certificate_id` |
+| `certificate` | certificate | `auto` | auto, a certificate id, a domain, `name:<nice name>` or `new` (a request NPMplus answers with a DNS challenge) | `certificate_id`, `cert`, `ssl`, `ssl.certificate`, `ssl.certificate.id` | `NPM_STREAM_CERTIFICATE` | `certificate_id` |
+| `client_ca` **+** | certificate | — | client CA id, a domain or `name:<nice name>`; `none` detaches one (NPMplus mTLS) | `ssl.client_ca`, `mtls.certificate`, `mtls_ca`, `client_ca_id` | `NPM_STREAM_CLIENT_CA` | `npmplus_mtls_certificate_id` |
+| `client_ca_optional` **+** | bool | `false` | serve clients without a valid client CA instead of refusing them; needs client_ca | `ssl.client_ca_optional`, `mtls.verify_optional`, `client_verify_optional` | `NPM_STREAM_CLIENT_CA_OPTIONAL` | `npmplus_mtls_verify_client_optional` |
 | `description` **+** | string | — | free text shown in the UI; defaults to the container name | `comment`, `note` | `NPM_STREAM_DESCRIPTION` | `npmplus_description` |
+| `domains` **+** | domains | — | domains of the DNS challenge when requesting a certificate (`certificate: new`); wildcards allowed | `domain`, `domain_names`, `certificate.domains` | `NPM_STREAM_DOMAINS` | `domain_names` |
 | `enabled` | bool | `true` | switch this resource off in NPM without deleting it (create/update still runs) | `enable` | `NPM_STREAM_ENABLED` | `enabled` |
 | `forward_host` | string | — | upstream address; defaults to the container itself | `host`, `forward.host`, `forwarding_host`, `upstream`, `forward_ip`, `ip`, `target` | `NPM_STREAM_FORWARD_HOST` | `forwarding_host` |
 | `forward_port` | port | — | upstream port; defaults to the incoming port | `forward.port`, `forwarding_port` | `NPM_STREAM_FORWARD_PORT` | `forwarding_port` |
 | `group` **+** | string | — | NPMplus UI group this resource is listed under (meta.directory on releases before the column); none clears it | `directory`, `folder`, `category`, `ui.group` | `NPM_STREAM_GROUP` | `npmplus_directory` |
 | `incoming_port` | port | — | port NPM listens on (required) | `port`, `listen_port`, `incoming.port`, `listen` | `NPM_STREAM_INCOMING_PORT` | `incoming_port` |
+| `letsencrypt.agree` | bool | `false` | accept the Let's Encrypt terms (upstream NPM only) | `le.agree`, `certificate.agree` | `NPM_STREAM_LETSENCRYPT_AGREE` | `meta.letsencrypt_agree` |
+| `letsencrypt.dns_challenge` | bool | `false` | use a DNS-01 challenge instead of HTTP-01 (npmplus_dns_challenge on NPMplus without the meta object) | `le.dns_challenge`, `dns_challenge` | `NPM_STREAM_LETSENCRYPT_DNS_CHALLENGE` | `meta.dns_challenge` |
+| `letsencrypt.dns_credentials` | string | — | credentials file content for the DNS plugin (npmplus_dns_provider_credentials on NPMplus without the meta object) | `le.dns_credentials`, `dns_credentials`, `letsencrypt.dns_provider_credentials` | `NPM_STREAM_LETSENCRYPT_DNS_CREDENTIALS` | `meta.dns_provider_credentials` |
+| `letsencrypt.dns_provider` | string | — | certbot DNS plugin name (npmplus_dns_provider on NPMplus without the meta object) | `le.dns_provider`, `dns_provider` | `NPM_STREAM_LETSENCRYPT_DNS_PROVIDER` | `meta.dns_provider` |
+| `letsencrypt.email` | string | — | contact address (upstream NPM only; NPMplus uses its own ACME_EMAIL) | `le.email`, `certificate.email` | `NPM_STREAM_LETSENCRYPT_EMAIL` | `meta.letsencrypt_email` |
+| `letsencrypt.propagation_seconds` | int | `0` | how long to wait for the DNS record to propagate (npmplus_propagation_seconds on NPMplus without the meta object) | `le.propagation_seconds`, `propagation_seconds` | `NPM_STREAM_LETSENCRYPT_PROPAGATION_SECONDS` | `meta.propagation_seconds` |
 | `protocol` | `tcp`, `udp`, `both` | — | shorthand for the tcp and udp switches: tcp, udp or both | — | `NPM_STREAM_PROTOCOL` | `tcp_forwarding/udp_forwarding` |
 | `proxy_protocol` **+** | `off`, `v1`, `v2` | `off` | send a PROXY protocol header upstream; only v2 together with udp | `proxy_protocol_forwarding` | `NPM_STREAM_PROXY_PROTOCOL` | `npmplus_proxy_protocol_forwarding` |
 | `proxy_tls` **+** | bool | `false` | terminate TLS towards the upstream; TCP only, not together with udp | `proxy_ssl` | `NPM_STREAM_PROXY_TLS` | `npmplus_proxy_tls` |
@@ -145,6 +159,8 @@ and do not end up in any API field.
 |---|---|---|---|---|---|---|
 | `advanced_config` | string | — | nginx snippet inserted into the server block, below the ownership marker line | `advanced`, `custom_config`, `advanced.config` | `NPM_DEAD_ADVANCED_CONFIG` | `advanced_config` |
 | `certificate` | certificate | `auto` | auto, a certificate id, a domain, `name:<nice name>`, `new` or `none` | `certificate_id`, `cert`, `ssl.certificate`, `ssl.certificate.id`, `ssl.cert` | `NPM_DEAD_CERTIFICATE` | `certificate_id` |
+| `client_ca` **+** | certificate | — | client CA id, a domain or `name:<nice name>`; `none` detaches one (NPMplus mTLS) | `ssl.client_ca`, `mtls.certificate`, `mtls_ca`, `client_ca_id` | `NPM_DEAD_CLIENT_CA` | `npmplus_mtls_certificate_id` |
+| `client_ca_optional` **+** | bool | `false` | serve clients without a valid client CA instead of refusing them; needs client_ca | `ssl.client_ca_optional`, `mtls.verify_optional`, `client_verify_optional` | `NPM_DEAD_CLIENT_CA_OPTIONAL` | `npmplus_mtls_verify_client_optional` |
 | `domains` | domains | — | domain names served by this resource (required) | `domain`, `domain_names`, `domain_name`, `host`, `hosts` | `NPM_DEAD_DOMAINS` | `domain_names` |
 | `enabled` | bool | `true` | switch this resource off in NPM without deleting it (create/update still runs) | `enable` | `NPM_DEAD_ENABLED` | `enabled` |
 | `group` **+** | string | — | NPMplus UI group this resource is listed under (meta.directory on releases before the column); none clears it | `directory`, `folder`, `category`, `ui.group` | `NPM_DEAD_GROUP` | `npmplus_directory` |
@@ -199,6 +215,9 @@ them, never because of a default.
 | `proxy` | `auth_request` | `npmplus_auth_request` | forward authentication integration |
 | `proxy` | `auth_request_fallback` | `enabled/npmplus_auth_request` | auth_request without an upstream in NPMplus: closed disables the host, open serves it without login (never for admin UIs) |
 | `proxy` | `auth_request_upstream` | `npmplus_auth_request_upstream` | address of the auth service; needs auth_request |
+| `proxy` | `client_ca` | `npmplus_mtls_certificate_id` | client CA id, a domain or `name:<nice name>`; `none` detaches one (NPMplus mTLS) |
+| `proxy` | `client_ca_bypass_auth` | `npmplus_mtls_bypass_auth_request` | let clients without a client CA reach auth_request; needs client_ca, client_ca_optional and auth_request |
+| `proxy` | `client_ca_optional` | `npmplus_mtls_verify_client_optional` | serve clients without a valid client CA instead of refusing them; needs client_ca |
 | `proxy` | `crowdsec_appsec` | `npmplus_crowdsec_appsec` | run requests through the CrowdSec AppSec component |
 | `proxy` | `fancyindex` | `npmplus_fancyindex` | pretty directory listings; scheme path only |
 | `proxy` | `group` | `npmplus_directory` | NPMplus UI group this resource is listed under (meta.directory on releases before the column); none clears it |
@@ -209,13 +228,20 @@ them, never because of a default.
 | `proxy` | `ssl.http3` | `npmplus_http3_support` | HTTP/3 (QUIC) support |
 | `proxy` | `upstream_compression` | `npmplus_upstream_compression` | let the upstream compress instead of nginx; not for scheme path |
 | `proxy` | `x_frame_options` | `npmplus_x_frame_options` | X-Frame-Options header; unset keeps the NPMplus default |
+| `redirect` | `client_ca` | `npmplus_mtls_certificate_id` | client CA id, a domain or `name:<nice name>`; `none` detaches one (NPMplus mTLS) |
+| `redirect` | `client_ca_optional` | `npmplus_mtls_verify_client_optional` | serve clients without a valid client CA instead of refusing them; needs client_ca |
 | `redirect` | `group` | `npmplus_directory` | NPMplus UI group this resource is listed under (meta.directory on releases before the column); none clears it |
 | `redirect` | `ssl.http3` | `npmplus_http3_support` | HTTP/3 (QUIC) support |
 | `stream` | `advanced_config` | `npmplus_advanced_config` | nginx snippet inserted into the stream block, below the ownership marker line |
+| `stream` | `client_ca` | `npmplus_mtls_certificate_id` | client CA id, a domain or `name:<nice name>`; `none` detaches one (NPMplus mTLS) |
+| `stream` | `client_ca_optional` | `npmplus_mtls_verify_client_optional` | serve clients without a valid client CA instead of refusing them; needs client_ca |
 | `stream` | `description` | `npmplus_description` | free text shown in the UI; defaults to the container name |
+| `stream` | `domains` | `domain_names` | domains of the DNS challenge when requesting a certificate (`certificate: new`); wildcards allowed |
 | `stream` | `group` | `npmplus_directory` | NPMplus UI group this resource is listed under (meta.directory on releases before the column); none clears it |
 | `stream` | `proxy_protocol` | `npmplus_proxy_protocol_forwarding` | send a PROXY protocol header upstream; only v2 together with udp |
 | `stream` | `proxy_tls` | `npmplus_proxy_tls` | terminate TLS towards the upstream; TCP only, not together with udp |
+| `dead` | `client_ca` | `npmplus_mtls_certificate_id` | client CA id, a domain or `name:<nice name>`; `none` detaches one (NPMplus mTLS) |
+| `dead` | `client_ca_optional` | `npmplus_mtls_verify_client_optional` | serve clients without a valid client CA instead of refusing them; needs client_ca |
 | `dead` | `group` | `npmplus_directory` | NPMplus UI group this resource is listed under (meta.directory on releases before the column); none clears it |
 | `dead` | `ssl.http3` | `npmplus_http3_support` | HTTP/3 (QUIC) support |
 

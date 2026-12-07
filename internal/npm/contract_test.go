@@ -70,6 +70,9 @@ func sampleResources(t *testing.T) map[Kind]Resource {
 			AuthRequest:              "authelia",
 			AuthRequestUpstream:      "http://authelia:9091",
 			LocationConfig:           "add_header X-Location 1;",
+			MTLSCertificateID:        7,
+			MTLSClientOptional:       true,
+			MTLSBypassAuth:           true,
 
 			Locations: []Location{{
 				Path:           "/api",
@@ -96,21 +99,23 @@ func sampleResources(t *testing.T) map[Kind]Resource {
 			Meta: meta,
 		},
 		KindRedirect: &RedirectionHost{
-			DomainNames:       []string{"old.example.com"},
-			ForwardScheme:     "auto",
-			ForwardDomainName: "app.example.com",
-			ForwardHTTPCode:   301,
-			PreservePath:      true,
-			CertificateID:     CertificateRef(7),
-			SSLForced:         true,
-			HSTSEnabled:       true,
-			HSTSSubdomains:    true,
-			HTTP2Support:      true,
-			HTTP3Support:      true,
-			BlockExploits:     true,
-			AdvancedConfig:    "add_header X-Redirected 1;",
-			Enabled:           true,
-			Meta:              meta,
+			DomainNames:        []string{"old.example.com"},
+			ForwardScheme:      "auto",
+			ForwardDomainName:  "app.example.com",
+			ForwardHTTPCode:    301,
+			PreservePath:       true,
+			CertificateID:      CertificateRef(7),
+			SSLForced:          true,
+			HSTSEnabled:        true,
+			HSTSSubdomains:     true,
+			HTTP2Support:       true,
+			HTTP3Support:       true,
+			BlockExploits:      true,
+			AdvancedConfig:     "add_header X-Redirected 1;",
+			MTLSCertificateID:  7,
+			MTLSClientOptional: true,
+			Enabled:            true,
+			Meta:               meta,
 		},
 		KindStream: &Stream{
 			IncomingPort:   PortOf(5432),
@@ -118,26 +123,30 @@ func sampleResources(t *testing.T) map[Kind]Resource {
 			ForwardingPort: PortOf(5432),
 			// TLS works over TCP only; the UDP variant is its own request
 			// below.
-			TCPForwarding:  true,
-			CertificateID:  CertificateRef(7),
-			ProxyProtocol:  2,
-			ProxyTLS:       true,
-			AdvancedConfig: "proxy_timeout 30s;",
-			Description:    "postgres",
-			Enabled:        true,
-			Meta:           meta,
+			TCPForwarding:      true,
+			CertificateID:      CertificateRef(7),
+			ProxyProtocol:      2,
+			ProxyTLS:           true,
+			AdvancedConfig:     "proxy_timeout 30s;",
+			Description:        "postgres",
+			MTLSCertificateID:  7,
+			MTLSClientOptional: true,
+			Enabled:            true,
+			Meta:               meta,
 		},
 		KindDead: &DeadHost{
-			DomainNames:    []string{"parked.example.com"},
-			CertificateID:  CertificateRef(7),
-			SSLForced:      true,
-			HSTSEnabled:    true,
-			HSTSSubdomains: true,
-			HTTP2Support:   true,
-			HTTP3Support:   true,
-			AdvancedConfig: "return 404;",
-			Enabled:        true,
-			Meta:           meta,
+			DomainNames:        []string{"parked.example.com"},
+			CertificateID:      CertificateRef(7),
+			SSLForced:          true,
+			HSTSEnabled:        true,
+			HSTSSubdomains:     true,
+			HTTP2Support:       true,
+			HTTP3Support:       true,
+			AdvancedConfig:     "return 404;",
+			MTLSCertificateID:  7,
+			MTLSClientOptional: true,
+			Enabled:            true,
+			Meta:               meta,
 		},
 	}
 }
@@ -359,6 +368,56 @@ func validateAgainst(t *testing.T, dialect Dialect, ref string) {
 	}
 }
 
+// TestStreamCertificateRequestSatisfiesTheDevelopSchema: the one vendored
+// release whose stream schema admits "new" beside the id must accept the body
+// a certificate request produces - domains and DNS challenge beside it.
+func TestStreamCertificateRequestSatisfiesTheDevelopSchema(t *testing.T) {
+	t.Parallel()
+
+	const ref = "develop"
+	dialect := Dialect{Flavour: FlavourNPMplus, Schema: vendoredWriteSchema(t, string(FlavourNPMplus), ref)}
+	if !dialect.SupportsStreamCertificateNew() {
+		t.Skipf("the %s stream schema does not admit certificate_id \"new\"", ref)
+	}
+
+	stream := &Stream{
+		IncomingPort:   PortOf(5432),
+		ForwardingHost: "db",
+		ForwardingPort: PortOf(5432),
+		TCPForwarding:  true,
+		DomainNames:    []string{"db.example.com"},
+		CertificateID:  NewCertificate(),
+		Meta: Meta{
+			MetaManagedBy:   ManagedByValue,
+			MetaContainer:   "db",
+			MetaIndex:       0,
+			"dns_challenge": true,
+			"dns_provider":  "cloudflare",
+		},
+	}
+	payload, err := stream.Payload(dialect)
+	if err != nil {
+		t.Fatalf("Payload(develop) error: %v", err)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	schema := loadSchema(t, string(FlavourNPMplus), ref, "stream-post.json")
+	if err := schema.Validate(mustDecode(t, raw)); err != nil {
+		t.Errorf("the certificate request violates the %s stream schema:\n%v\n\npayload: %s", ref, err, raw)
+	}
+}
+
+func mustDecode(t *testing.T, raw []byte) any {
+	t.Helper()
+	var instance any
+	if err := json.Unmarshal(raw, &instance); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return instance
+}
+
 // TestPayloadsOmitWriteProtectedFields pins the two properties that broke every
 // write in v1.0.0-beta.1. They are rejected by NPMplus and, in the case of
 // `enabled`, ignored or refused elsewhere, so no payload may ever carry them.
@@ -448,9 +507,11 @@ func TestUnsupportedFeaturesAreRejected(t *testing.T) {
 			resource: &ProxyHost{DomainNames: []string{"a.example.com"}, ForwardScheme: "http", ForwardHost: "a", ForwardPort: 80, AccessListIDs: []int{1, 2}},
 		},
 		{
-			name:     "new certificate for an npmplus stream",
+			// A dialect without the schema assumes the least: a request the
+			// server cannot complete is worse than an error that names it.
+			name:     "new certificate for a stream of a server that does not announce it",
 			flavour:  FlavourNPMplus,
-			resource: &Stream{IncomingPort: PortOf(5432), ForwardingHost: "db", ForwardingPort: PortOf(5432), CertificateID: NewCertificate()},
+			resource: &Stream{IncomingPort: PortOf(5432), ForwardingHost: "db", ForwardingPort: PortOf(5432), DomainNames: []string{"db.example.com"}, CertificateID: NewCertificate()},
 		},
 		{
 			name:     "port range on upstream npm",

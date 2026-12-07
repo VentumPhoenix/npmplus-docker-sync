@@ -164,6 +164,14 @@ type ProxyHost struct {
 	LocationConfig           string       `json:"npmplus_location_config"`
 	renamedSwitches
 
+	// The mTLS block: the client CA whose certificate clients must present,
+	// whether its verification is optional, and whether clients without one
+	// reach the forward authentication instead. All three only exist on the
+	// NPMplus releases whose schema lists them.
+	MTLSCertificateID  int  `json:"npmplus_mtls_certificate_id"`
+	MTLSClientOptional Flag `json:"npmplus_mtls_verify_client_optional"`
+	MTLSBypassAuth     Flag `json:"npmplus_mtls_bypass_auth_request"`
+
 	// Access lists: upstream NPM has a single `access_list_id`, NPMplus a
 	// list plus an explicit type. Both spellings are decoded so a host can be
 	// compared no matter which server returned it; accessLists() normalises.
@@ -290,6 +298,13 @@ func (h *ProxyHost) AdoptServerState(current Resource) {
 	if h.AuthRequest == "" {
 		h.AuthRequest = live.AuthRequest
 	}
+	// A host whose labels name no client CA keeps the one it has - picked in
+	// the UI or by an earlier run - instead of drifting against it forever.
+	if h.MTLSCertificateID == 0 {
+		h.MTLSCertificateID = live.MTLSCertificateID
+		h.MTLSClientOptional = live.MTLSClientOptional
+		h.MTLSBypassAuth = live.MTLSBypassAuth
+	}
 	adoptLocationDefaults(h.Locations, live.Locations)
 	if len(h.Locations) == 0 {
 		h.Locations = []Location{}
@@ -350,6 +365,9 @@ func (h *ProxyHost) Fingerprint() string {
 		AuthRequestUpstream string `json:"auth_request_upstream"`
 		LocationConfig      string `json:"location_config"`
 		Directory           string `json:"directory"`
+		ClientCA            int    `json:"client_ca"`
+		ClientCAOptional    Flag   `json:"client_ca_optional"`
+		ClientCABypass      Flag   `json:"client_ca_bypass"`
 
 		ManagedBy string `json:"managed_by"`
 		Container string `json:"container"`
@@ -388,6 +406,9 @@ func (h *ProxyHost) Fingerprint() string {
 		AuthRequestUpstream: strings.TrimSpace(forward.AuthRequestUpstream),
 		LocationConfig:      strings.TrimSpace(h.LocationConfig),
 		Directory:           h.Meta.Directory(),
+		ClientCA:            h.MTLSCertificateID,
+		ClientCAOptional:    h.MTLSClientOptional,
+		ClientCABypass:      h.MTLSBypassAuth,
 
 		ManagedBy: managedBy,
 		Container: container,
@@ -425,6 +446,11 @@ type RedirectionHost struct {
 	AdvancedConfig    string        `json:"advanced_config"`
 	Enabled           Flag          `json:"enabled"`
 	Meta              Meta          `json:"meta"`
+
+	// The mTLS block of an NPMplus redirection; see ProxyHost. The schema
+	// offers no bypass switch for a redirection.
+	MTLSCertificateID  int  `json:"npmplus_mtls_certificate_id"`
+	MTLSClientOptional Flag `json:"npmplus_mtls_verify_client_optional"`
 
 	// Directory is NPMplus' `npmplus_directory` column. It is moved into the
 	// meta object when the resource is decoded and never kept here.
@@ -496,53 +522,61 @@ func (h *RedirectionHost) AdoptServerState(current Resource) {
 	}
 	adoptCertificate(&h.CertificateID, live.CertificateID)
 	h.Meta = AdoptMeta(h.Meta, live.Meta)
+	if h.MTLSCertificateID == 0 {
+		h.MTLSCertificateID = live.MTLSCertificateID
+		h.MTLSClientOptional = live.MTLSClientOptional
+	}
 }
 
 // Fingerprint implements Resource.
 func (h *RedirectionHost) Fingerprint() string {
 	managedBy, container, index, instance := ownership(h.Meta)
 	return fingerprint(struct {
-		Kind          string   `json:"kind"`
-		Domains       []string `json:"domains"`
-		Scheme        string   `json:"scheme"`
-		ForwardDomain string   `json:"forward_domain"`
-		HTTPCode      int      `json:"http_code"`
-		PreservePath  Flag     `json:"preserve_path"`
-		Certificate   string   `json:"certificate"`
-		SSLForced     Flag     `json:"ssl_forced"`
-		HSTS          Flag     `json:"hsts"`
-		HSTSSub       Flag     `json:"hsts_subdomains"`
-		HTTP2         Flag     `json:"http2"`
-		HTTP3         Flag     `json:"http3"`
-		BlockExploits Flag     `json:"block_exploits"`
-		Advanced      string   `json:"advanced"`
-		Directory     string   `json:"directory"`
-		ManagedBy     string   `json:"managed_by"`
-		Container     string   `json:"container"`
-		Index         int      `json:"index"`
-		Instance      string   `json:"instance"`
-		Marked        Flag     `json:"marked"`
+		Kind             string   `json:"kind"`
+		Domains          []string `json:"domains"`
+		Scheme           string   `json:"scheme"`
+		ForwardDomain    string   `json:"forward_domain"`
+		HTTPCode         int      `json:"http_code"`
+		PreservePath     Flag     `json:"preserve_path"`
+		Certificate      string   `json:"certificate"`
+		SSLForced        Flag     `json:"ssl_forced"`
+		HSTS             Flag     `json:"hsts"`
+		HSTSSub          Flag     `json:"hsts_subdomains"`
+		HTTP2            Flag     `json:"http2"`
+		HTTP3            Flag     `json:"http3"`
+		BlockExploits    Flag     `json:"block_exploits"`
+		Advanced         string   `json:"advanced"`
+		Directory        string   `json:"directory"`
+		ClientCA         int      `json:"client_ca"`
+		ClientCAOptional Flag     `json:"client_ca_optional"`
+		ManagedBy        string   `json:"managed_by"`
+		Container        string   `json:"container"`
+		Index            int      `json:"index"`
+		Instance         string   `json:"instance"`
+		Marked           Flag     `json:"marked"`
 	}{
-		Kind:          string(KindRedirect),
-		Domains:       NormalizeDomains(h.DomainNames),
-		Scheme:        strings.ToLower(h.ForwardScheme),
-		ForwardDomain: strings.ToLower(strings.TrimSpace(h.ForwardDomainName)),
-		HTTPCode:      h.ForwardHTTPCode,
-		PreservePath:  h.PreservePath,
-		Certificate:   h.CertificateID.String(),
-		SSLForced:     h.SSLForced,
-		HSTS:          h.HSTSEnabled,
-		HSTSSub:       h.HSTSSubdomains,
-		HTTP2:         h.HTTP2Support,
-		HTTP3:         h.HTTP3Support,
-		BlockExploits: h.BlockExploits,
-		Advanced:      strings.TrimSpace(h.AdvancedConfig),
-		Directory:     h.Meta.Directory(),
-		ManagedBy:     managedBy,
-		Container:     container,
-		Index:         index,
-		Instance:      instance,
-		Marked:        h.OwnerMarker,
+		Kind:             string(KindRedirect),
+		Domains:          NormalizeDomains(h.DomainNames),
+		Scheme:           strings.ToLower(h.ForwardScheme),
+		ForwardDomain:    strings.ToLower(strings.TrimSpace(h.ForwardDomainName)),
+		HTTPCode:         h.ForwardHTTPCode,
+		PreservePath:     h.PreservePath,
+		Certificate:      h.CertificateID.String(),
+		SSLForced:        h.SSLForced,
+		HSTS:             h.HSTSEnabled,
+		HSTSSub:          h.HSTSSubdomains,
+		HTTP2:            h.HTTP2Support,
+		HTTP3:            h.HTTP3Support,
+		BlockExploits:    h.BlockExploits,
+		Advanced:         strings.TrimSpace(h.AdvancedConfig),
+		Directory:        h.Meta.Directory(),
+		ClientCA:         h.MTLSCertificateID,
+		ClientCAOptional: h.MTLSClientOptional,
+		ManagedBy:        managedBy,
+		Container:        container,
+		Index:            index,
+		Instance:         instance,
+		Marked:           h.OwnerMarker,
 	})
 }
 
@@ -566,14 +600,22 @@ type Stream struct {
 	TCPForwarding  Flag          `json:"tcp_forwarding"`
 	UDPForwarding  Flag          `json:"udp_forwarding"`
 	CertificateID  CertificateID `json:"certificate_id"`
-	Enabled        Flag          `json:"enabled"`
-	Meta           Meta          `json:"meta"`
+	// DomainNames are the domains of the DNS-01 challenge a certificate
+	// request (certificate_id: "new") runs for. A stream serves no domains of
+	// its own; only the releases that can issue for a stream list the field.
+	DomainNames []string `json:"domain_names,omitempty"`
+	Enabled     Flag     `json:"enabled"`
+	Meta        Meta     `json:"meta"`
 
 	// NPMplus extensions.
 	ProxyProtocol  ProxyProtocolLevel `json:"npmplus_proxy_protocol_forwarding"`
 	ProxyTLS       Flag               `json:"npmplus_proxy_tls"`
 	AdvancedConfig string             `json:"npmplus_advanced_config"`
 	Description    string             `json:"npmplus_description"`
+
+	// The mTLS block of an NPMplus stream; see ProxyHost.
+	MTLSCertificateID  int  `json:"npmplus_mtls_certificate_id"`
+	MTLSClientOptional Flag `json:"npmplus_mtls_verify_client_optional"`
 
 	// Directory is NPMplus' `npmplus_directory` column. It is moved into the
 	// meta object when the resource is decoded and never kept here.
@@ -649,47 +691,62 @@ func (s *Stream) AdoptServerState(current Resource) {
 	}
 	adoptCertificate(&s.CertificateID, live.CertificateID)
 	s.Meta = AdoptMeta(s.Meta, live.Meta)
+	if s.MTLSCertificateID == 0 {
+		s.MTLSCertificateID = live.MTLSCertificateID
+		s.MTLSClientOptional = live.MTLSClientOptional
+	}
+	// The challenge domains of an issued certificate keep whatever the server
+	// stored, so dropping the label after the issuance is not a drift.
+	if len(s.DomainNames) == 0 {
+		s.DomainNames = live.DomainNames
+	}
 }
 
 // Fingerprint implements Resource.
 func (s *Stream) Fingerprint() string {
 	managedBy, container, index, instance := ownership(s.Meta)
 	return fingerprint(struct {
-		Kind          string `json:"kind"`
-		IncomingPort  string `json:"incoming_port"`
-		Host          string `json:"host"`
-		Port          string `json:"port"`
-		TCP           Flag   `json:"tcp"`
-		UDP           Flag   `json:"udp"`
-		Certificate   string `json:"certificate"`
-		ProxyProtocol int    `json:"proxy_protocol"`
-		ProxyTLS      Flag   `json:"proxy_tls"`
-		Advanced      string `json:"advanced"`
-		Description   string `json:"description"`
-		Directory     string `json:"directory"`
-		ManagedBy     string `json:"managed_by"`
-		Container     string `json:"container"`
-		Index         int    `json:"index"`
-		Instance      string `json:"instance"`
-		Marked        Flag   `json:"marked"`
+		Kind             string   `json:"kind"`
+		IncomingPort     string   `json:"incoming_port"`
+		Host             string   `json:"host"`
+		Port             string   `json:"port"`
+		TCP              Flag     `json:"tcp"`
+		UDP              Flag     `json:"udp"`
+		Certificate      string   `json:"certificate"`
+		Domains          []string `json:"domains"`
+		ProxyProtocol    int      `json:"proxy_protocol"`
+		ProxyTLS         Flag     `json:"proxy_tls"`
+		Advanced         string   `json:"advanced"`
+		Description      string   `json:"description"`
+		Directory        string   `json:"directory"`
+		ClientCA         int      `json:"client_ca"`
+		ClientCAOptional Flag     `json:"client_ca_optional"`
+		ManagedBy        string   `json:"managed_by"`
+		Container        string   `json:"container"`
+		Index            int      `json:"index"`
+		Instance         string   `json:"instance"`
+		Marked           Flag     `json:"marked"`
 	}{
-		Kind:          string(KindStream),
-		IncomingPort:  s.IncomingPort.String(),
-		Host:          strings.ToLower(s.ForwardingHost),
-		Port:          s.ForwardingPort.String(),
-		TCP:           s.TCPForwarding,
-		UDP:           s.UDPForwarding,
-		Certificate:   s.CertificateID.String(),
-		ProxyProtocol: int(s.ProxyProtocol),
-		ProxyTLS:      s.ProxyTLS,
-		Advanced:      strings.TrimSpace(s.AdvancedConfig),
-		Description:   strings.TrimSpace(s.Description),
-		Directory:     s.Meta.Directory(),
-		ManagedBy:     managedBy,
-		Container:     container,
-		Index:         index,
-		Instance:      instance,
-		Marked:        s.OwnerMarker,
+		Kind:             string(KindStream),
+		IncomingPort:     s.IncomingPort.String(),
+		Host:             strings.ToLower(s.ForwardingHost),
+		Port:             s.ForwardingPort.String(),
+		TCP:              s.TCPForwarding,
+		UDP:              s.UDPForwarding,
+		Certificate:      s.CertificateID.String(),
+		Domains:          NormalizeDomains(s.DomainNames),
+		ProxyProtocol:    int(s.ProxyProtocol),
+		ProxyTLS:         s.ProxyTLS,
+		Advanced:         strings.TrimSpace(s.AdvancedConfig),
+		Description:      strings.TrimSpace(s.Description),
+		Directory:        s.Meta.Directory(),
+		ClientCA:         s.MTLSCertificateID,
+		ClientCAOptional: s.MTLSClientOptional,
+		ManagedBy:        managedBy,
+		Container:        container,
+		Index:            index,
+		Instance:         instance,
+		Marked:           s.OwnerMarker,
 	})
 }
 
@@ -716,6 +773,11 @@ type DeadHost struct {
 	AdvancedConfig string        `json:"advanced_config"`
 	Enabled        Flag          `json:"enabled"`
 	Meta           Meta          `json:"meta"`
+
+	// The mTLS block of an NPMplus 404 host; see ProxyHost. The schema offers
+	// no bypass switch for a 404 host.
+	MTLSCertificateID  int  `json:"npmplus_mtls_certificate_id"`
+	MTLSClientOptional Flag `json:"npmplus_mtls_verify_client_optional"`
 
 	// Directory is NPMplus' `npmplus_directory` column. It is moved into the
 	// meta object when the resource is decoded and never kept here.
@@ -785,43 +847,53 @@ func (h *DeadHost) AdoptServerState(current Resource) {
 	}
 	adoptCertificate(&h.CertificateID, live.CertificateID)
 	h.Meta = AdoptMeta(h.Meta, live.Meta)
+	// A 404 host whose labels name no client CA keeps the one it has - picked
+	// in the UI or by an earlier run - instead of drifting against it forever.
+	if h.MTLSCertificateID == 0 {
+		h.MTLSCertificateID = live.MTLSCertificateID
+		h.MTLSClientOptional = live.MTLSClientOptional
+	}
 }
 
 // Fingerprint implements Resource.
 func (h *DeadHost) Fingerprint() string {
 	managedBy, container, index, instance := ownership(h.Meta)
 	return fingerprint(struct {
-		Kind        string   `json:"kind"`
-		Domains     []string `json:"domains"`
-		Certificate string   `json:"certificate"`
-		SSLForced   Flag     `json:"ssl_forced"`
-		HSTS        Flag     `json:"hsts"`
-		HSTSSub     Flag     `json:"hsts_subdomains"`
-		HTTP2       Flag     `json:"http2"`
-		HTTP3       Flag     `json:"http3"`
-		Advanced    string   `json:"advanced"`
-		Directory   string   `json:"directory"`
-		ManagedBy   string   `json:"managed_by"`
-		Container   string   `json:"container"`
-		Index       int      `json:"index"`
-		Instance    string   `json:"instance"`
-		Marked      Flag     `json:"marked"`
+		Kind             string   `json:"kind"`
+		Domains          []string `json:"domains"`
+		Certificate      string   `json:"certificate"`
+		SSLForced        Flag     `json:"ssl_forced"`
+		HSTS             Flag     `json:"hsts"`
+		HSTSSub          Flag     `json:"hsts_subdomains"`
+		HTTP2            Flag     `json:"http2"`
+		HTTP3            Flag     `json:"http3"`
+		Advanced         string   `json:"advanced"`
+		Directory        string   `json:"directory"`
+		ClientCA         int      `json:"client_ca"`
+		ClientCAOptional Flag     `json:"client_ca_optional"`
+		ManagedBy        string   `json:"managed_by"`
+		Container        string   `json:"container"`
+		Index            int      `json:"index"`
+		Instance         string   `json:"instance"`
+		Marked           Flag     `json:"marked"`
 	}{
-		Kind:        string(KindDead),
-		Domains:     NormalizeDomains(h.DomainNames),
-		Certificate: h.CertificateID.String(),
-		SSLForced:   h.SSLForced,
-		HSTS:        h.HSTSEnabled,
-		HSTSSub:     h.HSTSSubdomains,
-		HTTP2:       h.HTTP2Support,
-		HTTP3:       h.HTTP3Support,
-		Advanced:    strings.TrimSpace(h.AdvancedConfig),
-		Directory:   h.Meta.Directory(),
-		ManagedBy:   managedBy,
-		Container:   container,
-		Index:       index,
-		Instance:    instance,
-		Marked:      h.OwnerMarker,
+		Kind:             string(KindDead),
+		Domains:          NormalizeDomains(h.DomainNames),
+		Certificate:      h.CertificateID.String(),
+		SSLForced:        h.SSLForced,
+		HSTS:             h.HSTSEnabled,
+		HSTSSub:          h.HSTSSubdomains,
+		HTTP2:            h.HTTP2Support,
+		HTTP3:            h.HTTP3Support,
+		Advanced:         strings.TrimSpace(h.AdvancedConfig),
+		Directory:        h.Meta.Directory(),
+		ClientCA:         h.MTLSCertificateID,
+		ClientCAOptional: h.MTLSClientOptional,
+		ManagedBy:        managedBy,
+		Container:        container,
+		Index:            index,
+		Instance:         instance,
+		Marked:           h.OwnerMarker,
 	})
 }
 

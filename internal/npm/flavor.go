@@ -372,3 +372,26 @@ func (d Dialect) SupportsTrustForwardedProto() bool {
 func (d Dialect) SupportsStreamCertificate() bool {
 	return d.Accepts(KindStream, "certificate_id")
 }
+
+// SupportsStreamCertificateNew reports whether a stream can request a fresh
+// certificate (`certificate_id: "new"`) instead of referencing an existing
+// one. Only NPMplus grew that: its schema accepts "new" next to the id, and
+// the request needs the domain names of the DNS challenge beside it - which
+// the releases that accept "new" list next to it, too. Upstream NPM has no
+// ACME for streams, and a server that serves no schema is assumed not to
+// have it either: a request the server cannot complete is worse than the
+// error that names the feature.
+func (d Dialect) SupportsStreamCertificateNew() bool {
+	if d.Flavour != FlavourNPMplus {
+		return false
+	}
+	if fields, ok := d.Schema[KindStream]; ok {
+		certificate, accepted := fields["certificate_id"]
+		if !accepted || !certificate.AllowsNew {
+			return false
+		}
+		_, hasDomains := fields["domain_names"]
+		return hasDomains
+	}
+	return false
+}

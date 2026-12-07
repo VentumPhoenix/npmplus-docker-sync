@@ -192,6 +192,22 @@ func (w *Worker) resolveCertificate(log *slog.Logger, t *docker.Target, live npm
 	return npm.CertificateRef(selection.ID), nil
 }
 
+// resolveClientCA turns the `client_ca` wish of a target into the id of one of
+// NPMplus' client CAs.
+//
+// Unlike the server certificate there is no automatic pick and no stability
+// rule to apply: a target that names no client CA gets 0, and every other mode
+// has to name one that exists. A name nothing carries is an error, never a
+// silent drop - a host that should verify its clients must not run without
+// one.
+func (w *Worker) resolveClientCA(t *docker.Target) (int, error) {
+	id, err := certs.ResolveClientCA(t.ClientCA, w.certificateList())
+	if err != nil {
+		return 0, fmt.Errorf("%s: client_ca: %w", t.Describe(), err)
+	}
+	return id, nil
+}
+
 // ---------------------------------------------------------------------------
 // per-resource backoff
 // ---------------------------------------------------------------------------

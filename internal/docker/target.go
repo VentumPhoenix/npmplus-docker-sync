@@ -283,6 +283,16 @@ type Target struct {
 	// left alone; a pointer to "" is the explicit "ungrouped".
 	Group *string
 
+	// ClientCA is the unresolved client CA wish of the NPMplus mTLS block; the
+	// reconcile loop turns it into an id once it knows which client CAs exist.
+	// ClientCAOptional serves a client without one, ClientCABypassAuth lets it
+	// through to the forward authentication - a proxy host setting only, since
+	// the schemas of the other kinds name the switch in their conditional rules
+	// but not as a property.
+	ClientCA           certs.Spec
+	ClientCAOptional   bool
+	ClientCABypassAuth bool
+
 	// Proxy hosts.
 	ForwardScheme       string
 	ForwardHost         string
@@ -324,6 +334,10 @@ type Target struct {
 	ProxyProtocol  int
 	ProxyTLS       bool
 	Description    string
+	// StreamDomains are the domains the DNS-01 challenge of a certificate
+	// request (`certificate: new`) runs for. A stream serves no domains of its
+	// own, so this is the only place they are named.
+	StreamDomains []string
 
 	// Let's Encrypt (all kinds that carry a certificate).
 	LetsEncryptEmail   string

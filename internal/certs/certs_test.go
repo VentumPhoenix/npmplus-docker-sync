@@ -2,6 +2,7 @@ package certs
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -324,6 +325,92 @@ func TestResolveExplicitModes(t *testing.T) {
 				t.Errorf("Resolve() = %+v, want id %d new %t", got, tc.wantID, tc.wantNew)
 			}
 		})
+	}
+}
+
+// clientCA is a fixture for the NPMplus client CAs: the entries whose
+// provider is "mtls", the only ones ResolveClientCA accepts.
+func clientCA(id int, name string, domains ...string) npm.Certificate {
+	return npm.Certificate{
+		ID: id, Provider: "mtls", NiceName: name,
+		DomainNames: domains, ExpiresOn: future,
+	}
+}
+
+func TestResolveClientCA(t *testing.T) {
+	t.Parallel()
+
+	list := []npm.Certificate{
+		cert(1, future, "*.home.example.com"),
+		clientCA(2, "Office VPN", "vpn.example.com"),
+		clientCA(3, "Partner", "*.partner.example.com"),
+		{ID: 4, Provider: "mtls", NiceName: "Gone", DomainNames: []string{"gone.example.com"}, ExpiresOn: future, IsDeleted: true},
+	}
+
+	cases := []struct {
+		raw     string
+		wantID  int
+		wantErr string
+	}{
+		{raw: "", wantID: 0},     // unset: no client CA
+		{raw: "none", wantID: 0}, // detached
+		{raw: "new", wantErr: "cannot be requested"},
+		{raw: "2", wantID: 2},                  // by id
+		{raw: "3", wantID: 3},                  // a wildcard CA covers its domain
+		{raw: "1", wantErr: "not a client CA"}, // a server certificate is no CA
+		{raw: "4", wantErr: "deleted"},         // deleted entries are refused
+		{raw: "99", wantErr: "no certificate"}, // an id that is not in the list
+		{raw: "name:Office VPN", wantID: 2},    // by name
+		{raw: "NAME:office vpn", wantID: 2},    // names are not case-sensitive
+		{raw: "name:Gone", wantErr: "no client CA named"},
+		{raw: "vpn.example.com", wantID: 2}, // by domain
+		{raw: "a.partner.example.com", wantID: 3},
+		{raw: "gone.example.com", wantErr: "no client CA covers"},
+		{raw: "nothing.example.org", wantErr: "no client CA covers"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Parallel()
+			spec, err := ParseSpec(tc.raw)
+			if err != nil {
+				t.Fatalf("ParseSpec(%q) error = %v", tc.raw, err)
+			}
+			got, err := ResolveClientCA(spec, list)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("ResolveClientCA(%q) = %d, %v; want an error naming %q", tc.raw, got, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ResolveClientCA(%q) error = %v", tc.raw, err)
+			}
+			if got != tc.wantID {
+				t.Errorf("ResolveClientCA(%q) = %d, want %d", tc.raw, got, tc.wantID)
+			}
+		})
+	}
+}
+
+// TestResolveClientCAWithoutTheList: the certificate list has not arrived yet
+// (a filtered socket proxy, a cold start). An id then travels as it is - the
+// label asked for that id - while a name or domain cannot be resolved and is
+// refused instead of silently dropping the verification.
+func TestResolveClientCAWithoutTheList(t *testing.T) {
+	t.Parallel()
+
+	if got, err := ResolveClientCA(Spec{Mode: ModeID, ID: 7}, nil); err != nil || got != 7 {
+		t.Errorf("ResolveClientCA(id 7, no list) = %d, %v; want 7, nil", got, err)
+	}
+	for _, raw := range []string{"name:Office", "vpn.example.com"} {
+		spec, err := ParseSpec(raw)
+		if err != nil {
+			t.Fatalf("ParseSpec(%q) error = %v", raw, err)
+		}
+		if _, err := ResolveClientCA(spec, nil); err == nil {
+			t.Errorf("ResolveClientCA(%q, no list) = nil error, want a refusal", raw)
+		}
 	}
 }
 

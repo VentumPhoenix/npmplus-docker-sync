@@ -39,7 +39,7 @@ func payloadFor(t *testing.T, c docker.Container, dialect npm.Dialect, list []np
 		certificate = npm.NewCertificate()
 	}
 
-	resource := BuildResource(target, certificate, "", "npm")
+	resource := BuildResource(target, certificate, 0, "", "npm")
 	npm.Conform(resource, dialect)
 	payload, err := resource.Payload(dialect)
 	if err != nil {
@@ -311,7 +311,7 @@ func TestGoldenAuthFallback(t *testing.T) {
 		}
 		target := res.Targets[0]
 		target = applyAuthFallback(target, decideAuthFallback(target, status))
-		resource := BuildResource(target, npm.CertificateID{}, "", "npm")
+		resource := BuildResource(target, npm.CertificateID{}, 0, "", "npm")
 		dialect := npm.Dialect{Flavour: npm.FlavourNPMplus}
 		npm.Conform(resource, dialect)
 		payload, err := resource.Payload(dialect)

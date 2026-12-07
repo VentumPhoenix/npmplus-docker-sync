@@ -8,10 +8,12 @@ import (
 // BuildResource converts a Docker target into the NPM payload of its kind,
 // stamping the ownership marker used for orphan detection.
 //
-// The certificate is passed in because it is resolved against the live
-// certificate list first (see certificates.go): "auto" only becomes an id once
-// the reconcile loop knows what exists.
-func BuildResource(t *docker.Target, certificate npm.CertificateID, instance, prefix string) npm.Resource {
+// The certificate and the client CA are passed in because both are resolved
+// against the live certificate list first (see resolve.go): "auto" only becomes
+// an id once the reconcile loop knows what exists, and a client CA - which has
+// no automatic pick at all - only becomes one once the list says which entries
+// are client CAs.
+func BuildResource(t *docker.Target, certificate npm.CertificateID, clientCA int, instance, prefix string) npm.Resource {
 	meta := buildMeta(t, certificate, instance, prefix)
 	ssl := normalizeSSL(t, certificate)
 
@@ -52,55 +54,65 @@ func BuildResource(t *docker.Target, certificate npm.CertificateID, instance, pr
 			XFrameOptions:            t.XFrameOptions,
 			AuthRequest:              t.AuthRequest,
 			AuthRequestUpstream:      t.AuthRequestUpstream,
+			MTLSCertificateID:        clientCA,
+			MTLSClientOptional:       npm.Flag(t.ClientCAOptional),
+			MTLSBypassAuth:           npm.Flag(t.ClientCABypassAuth),
 		}
 
 	case npm.KindRedirect:
 		return &npm.RedirectionHost{
-			DomainNames:       npm.NormalizeDomains(t.DomainNames),
-			ForwardScheme:     t.ForwardScheme,
-			ForwardDomainName: t.ForwardDomainName,
-			ForwardHTTPCode:   t.ForwardHTTPCode,
-			PreservePath:      npm.Flag(t.PreservePath),
-			CertificateID:     certificate,
-			SSLForced:         npm.Flag(ssl.forced),
-			HSTSEnabled:       npm.Flag(ssl.hsts),
-			HSTSSubdomains:    npm.Flag(ssl.hstsSubdomains),
-			HTTP2Support:      npm.Flag(ssl.http2),
-			HTTP3Support:      npm.Flag(ssl.http3),
-			BlockExploits:     npm.Flag(t.BlockExploits),
-			AdvancedConfig:    t.AdvancedConfig,
-			Enabled:           npm.Flag(t.Enabled),
-			Meta:              meta,
+			DomainNames:        npm.NormalizeDomains(t.DomainNames),
+			ForwardScheme:      t.ForwardScheme,
+			ForwardDomainName:  t.ForwardDomainName,
+			ForwardHTTPCode:    t.ForwardHTTPCode,
+			PreservePath:       npm.Flag(t.PreservePath),
+			CertificateID:      certificate,
+			SSLForced:          npm.Flag(ssl.forced),
+			HSTSEnabled:        npm.Flag(ssl.hsts),
+			HSTSSubdomains:     npm.Flag(ssl.hstsSubdomains),
+			HTTP2Support:       npm.Flag(ssl.http2),
+			HTTP3Support:       npm.Flag(ssl.http3),
+			BlockExploits:      npm.Flag(t.BlockExploits),
+			AdvancedConfig:     t.AdvancedConfig,
+			Enabled:            npm.Flag(t.Enabled),
+			MTLSCertificateID:  clientCA,
+			MTLSClientOptional: npm.Flag(t.ClientCAOptional),
+			Meta:               meta,
 		}
 
 	case npm.KindStream:
 		return &npm.Stream{
-			IncomingPort:   npm.PortOf(t.IncomingPort),
-			ForwardingHost: t.ForwardingHost,
-			ForwardingPort: npm.PortOf(t.ForwardingPort),
-			TCPForwarding:  npm.Flag(t.TCPForwarding),
-			UDPForwarding:  npm.Flag(t.UDPForwarding),
-			CertificateID:  certificate,
-			ProxyProtocol:  npm.ProxyProtocolLevel(t.ProxyProtocol),
-			ProxyTLS:       npm.Flag(t.ProxyTLS),
-			AdvancedConfig: t.AdvancedConfig,
-			Description:    t.Description,
-			Enabled:        npm.Flag(t.Enabled),
-			Meta:           meta,
+			IncomingPort:       npm.PortOf(t.IncomingPort),
+			ForwardingHost:     t.ForwardingHost,
+			ForwardingPort:     npm.PortOf(t.ForwardingPort),
+			TCPForwarding:      npm.Flag(t.TCPForwarding),
+			UDPForwarding:      npm.Flag(t.UDPForwarding),
+			CertificateID:      certificate,
+			DomainNames:        t.StreamDomains,
+			ProxyProtocol:      npm.ProxyProtocolLevel(t.ProxyProtocol),
+			ProxyTLS:           npm.Flag(t.ProxyTLS),
+			AdvancedConfig:     t.AdvancedConfig,
+			Description:        t.Description,
+			Enabled:            npm.Flag(t.Enabled),
+			MTLSCertificateID:  clientCA,
+			MTLSClientOptional: npm.Flag(t.ClientCAOptional),
+			Meta:               meta,
 		}
 
 	case npm.KindDead:
 		return &npm.DeadHost{
-			DomainNames:    npm.NormalizeDomains(t.DomainNames),
-			CertificateID:  certificate,
-			SSLForced:      npm.Flag(ssl.forced),
-			HSTSEnabled:    npm.Flag(ssl.hsts),
-			HSTSSubdomains: npm.Flag(ssl.hstsSubdomains),
-			HTTP2Support:   npm.Flag(ssl.http2),
-			HTTP3Support:   npm.Flag(ssl.http3),
-			AdvancedConfig: t.AdvancedConfig,
-			Enabled:        npm.Flag(t.Enabled),
-			Meta:           meta,
+			DomainNames:        npm.NormalizeDomains(t.DomainNames),
+			CertificateID:      certificate,
+			SSLForced:          npm.Flag(ssl.forced),
+			HSTSEnabled:        npm.Flag(ssl.hsts),
+			HSTSSubdomains:     npm.Flag(ssl.hstsSubdomains),
+			HTTP2Support:       npm.Flag(ssl.http2),
+			HTTP3Support:       npm.Flag(ssl.http3),
+			AdvancedConfig:     t.AdvancedConfig,
+			Enabled:            npm.Flag(t.Enabled),
+			MTLSCertificateID:  clientCA,
+			MTLSClientOptional: npm.Flag(t.ClientCAOptional),
+			Meta:               meta,
 		}
 
 	default:
