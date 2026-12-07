@@ -169,6 +169,26 @@ no HSTS         →  no HSTS subdomains
 
 `ssl.forced` defaults to `auto`: on as soon as a certificate is attached.
 
+### Client verification (mTLS)
+
+NPMplus can verify the certificate a client presents, using a certificate whose
+provider is `mtls`. The `client_ca` label picks it by id, domain or
+`name:<nice name>` — `none` detaches one again:
+
+```yaml
+npm.proxy.client_ca: "client.example.com"   # or an id, or name:My CA
+npm.proxy.client_ca_optional: "true"        # serve clients without one anyway
+npm.proxy.client_ca_bypass_auth: "true"     # ...and let them reach auth_request
+```
+
+`client_ca_optional` serves a client that presents no valid CA certificate
+instead of refusing it at the TLS layer; `client_ca_bypass_auth` (proxy hosts
+only) lets such a client through to the forward authentication instead. Both
+need `client_ca`, and the bypass one needs an `auth_request` on the host or a
+location. All three are NPMplus-only and only exist where the server's schema
+lists them — upstream NPM and older NPMplus releases leave them out and get a
+warning. Client verification works over TCP, so a UDP stream refuses it.
+
 ## Access lists
 
 By id or by name, resolved on every run:
@@ -230,17 +250,33 @@ container publishes — publish the port on the NPM container first.
 
 TLS (`certificate`, `proxy_tls`) and `proxy_protocol: v1` work over TCP only, so
 a stream that forwards UDP cannot have them; such labels are an error. A
-certificate from a global default is simply not attached to it. Streams cannot
-request a certificate (`new`) — create it in NPM and reference it.
+certificate from a global default is simply not attached to it.
+
+A stream can request a certificate on NPMplus releases whose schema admits it:
+
+```yaml
+npm.stream.incoming_port: "5432"
+npm.stream.certificate: "new"
+npm.stream.domains: "db.example.com"      # the DNS-01 challenge runs for these
+npm.letsencrypt.dns_challenge: "true"
+npm.letsencrypt.dns_provider: "cloudflare"
+npm.letsencrypt.dns_credentials: "dns_cloudflare_api_token=..."
+```
+
+`domains` names the certificates the challenge covers — the same labels as for
+a proxy host. On a server that does not announce the feature, `certificate: new`
+is refused with an error naming it; reference an existing certificate instead.
 
 ## NPMplus-only and retired fields
 
 **NPMplus only:** `group`, `ssl.http3`, `noindex`, `crowdsec_appsec`,
 `request_buffering`, `response_buffering`, `upstream_compression`,
 `fancyindex`, `x_frame_options`, `auth_request`, `auth_request_upstream`,
-`auth_request_fallback`, `location_config`, `access_list_type`, and for streams `proxy_protocol`,
-`proxy_tls`, `advanced_config`, `description`. Against upstream NPM they are
-left out and reported once — nothing fails.
+`auth_request_fallback`, `location_config`, `access_list_type`,
+`client_ca`, `client_ca_optional`, `client_ca_bypass_auth` (proxy only), and
+for streams `proxy_protocol`, `proxy_tls`, `advanced_config`, `description`,
+`domains`. Against upstream NPM they are left out and reported once — nothing
+fails.
 
 The labels are positive even where the API is inverted:
 `crowdsec_appsec: "false"` turns AppSec off.

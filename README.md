@@ -564,7 +564,6 @@ hosts Redth's tool created, set `MIGRATE_FROM_REDTH=true` — see
 **Next** — in 1.x releases, without breaking changes:
 
 - Docker Swarm service labels
-- NPMplus mTLS client certificates and certificate requests for streams
 
 See the [changelog](CHANGELOG.md) for what changed, and
 [COMPATIBILITY.md](docs/COMPATIBILITY.md#the-10-promise) for what stays stable.
