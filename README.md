@@ -561,7 +561,6 @@ hosts Redth's tool created, set `MIGRATE_FROM_REDTH=true` — see
 
 **Next** — in 1.x releases, without breaking changes:
 
-- The next NPMplus release in the test matrix (its development branch is tested every night already)
 - Upstream modes: container name, or host IP with published ports
 - Waiting for a container to be healthy before publishing it (`NPM_WAIT_HEALTHY`)
 - Docker Swarm service labels

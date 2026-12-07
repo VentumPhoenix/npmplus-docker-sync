@@ -5,7 +5,7 @@
 | Server | Versions | Tested by |
 |---|---|---|
 | Nginx Proxy Manager | 2.11.3 and newer | contract tests (2.16.0, `master`), integration tests (2.11.3, current 2.x), upgrade 2.11.3 → 2.x |
-| NPMplus | current release (2026-10-22-r1) and `develop` | contract tests (both), integration tests (release), upgrade release → `develop` |
+| NPMplus | current release (2026-11-18-r1) and `develop` | contract tests (both), integration tests (release), upgrade release → `develop` |
 
 Pull requests run the supported versions. The moving targets — NPM `latest`,
 NPMplus `develop` and the upgrade to it — run nightly, as an early warning.
