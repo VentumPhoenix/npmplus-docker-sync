@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/events"
@@ -129,6 +130,27 @@ func containerEvent(action, name string) events.Message {
 	}
 }
 
+// healthInspect is an inspect response carrying one healthcheck status.
+func healthInspect(status string) container.InspectResponse {
+	return container.InspectResponse{
+		ContainerJSONBase: &container.ContainerJSONBase{
+			State: &container.State{Health: &container.Health{Status: status}},
+		},
+	}
+}
+
+// labelledSummary is a running container with one valid proxy host label.
+func labelledSummary(id, name string) container.Summary {
+	return container.Summary{
+		ID:    id,
+		Names: []string{"/" + name},
+		Labels: map[string]string{
+			"npm.enable": "true", "npm.domains": name + ".example.com", "npm.port": "80",
+		},
+		State: "running",
+	}
+}
+
 func TestListenerTargets(t *testing.T) {
 	t.Parallel()
 
@@ -158,6 +180,99 @@ func TestListenerTargets(t *testing.T) {
 	}
 	if targets[0].ForwardHost != "whoami" {
 		t.Errorf("ForwardHost = %q, want the container name", targets[0].ForwardHost)
+	}
+}
+
+// TestSnapshotWaitsForHealth covers NPM_WAIT_HEALTHY: a managed container is
+// only ready once its healthcheck passes, and the health is only read when
+// the option is on.
+func TestSnapshotWaitsForHealth(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		waitHealthy bool
+		status      string // "" means the container has no healthcheck
+		wantReady   bool
+	}{
+		{name: "healthy", waitHealthy: true, status: "healthy", wantReady: true},
+		{name: "starting", waitHealthy: true, status: "starting", wantReady: false},
+		{name: "unhealthy", waitHealthy: true, status: "unhealthy", wantReady: false},
+		{name: "no healthcheck", waitHealthy: true, status: "", wantReady: true},
+		{name: "option off ignores the health", waitHealthy: false, status: "unhealthy", wantReady: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			api := &mockAPI{containers: []container.Summary{labelledSummary("abc", "app")}}
+			if tc.status != "" {
+				api.inspect = map[string]container.InspectResponse{"abc": healthInspect(tc.status)}
+			}
+
+			targets, err := NewListener(api, ParseOptions{
+				Prefix: "npm", ExposedByDefault: true, WaitHealthy: tc.waitHealthy,
+			}, nil).Targets(context.Background())
+			if err != nil {
+				t.Fatalf("Targets() error = %v", err)
+			}
+			if len(targets) != 1 {
+				t.Fatalf("targets = %d, want 1", len(targets))
+			}
+			if targets[0].Ready != tc.wantReady {
+				t.Errorf("Ready = %t, want %t", targets[0].Ready, tc.wantReady)
+			}
+		})
+	}
+}
+
+// TestSnapshotInspectsHealthOnlyWhenWaiting: the inspect is the one extra
+// API call NPM_WAIT_HEALTHY costs, and only managed containers pay it.
+func TestSnapshotInspectsHealthOnlyWhenWaiting(t *testing.T) {
+	t.Parallel()
+
+	containers := []container.Summary{
+		labelledSummary("abc", "app"),
+		{ID: "xyz", Names: []string{"/unmanaged"}}, // no labels at all
+	}
+
+	idle := &mockAPI{containers: containers}
+	if _, err := NewListener(idle, ParseOptions{Prefix: "npm", ExposedByDefault: true}, nil).Targets(context.Background()); err != nil {
+		t.Fatalf("Targets() error = %v", err)
+	}
+	if len(idle.inspected) != 0 {
+		t.Errorf("inspected = %v, want nothing without NPM_WAIT_HEALTHY", idle.inspected)
+	}
+
+	waiting := &mockAPI{containers: containers}
+	if _, err := NewListener(waiting, ParseOptions{Prefix: "npm", ExposedByDefault: true, WaitHealthy: true}, nil).Targets(context.Background()); err != nil {
+		t.Fatalf("Targets() error = %v", err)
+	}
+	if len(waiting.inspected) != 1 || waiting.inspected[0] != "abc" {
+		t.Errorf("inspected = %v, want only the managed container", waiting.inspected)
+	}
+}
+
+// TestSnapshotHealthDeniedStaysReady: a socket proxy that refuses the
+// inspect must not freeze the sync - an unknown health is not a failing one.
+func TestSnapshotHealthDeniedStaysReady(t *testing.T) {
+	t.Parallel()
+
+	api := &mockAPI{
+		containers: []container.Summary{labelledSummary("abc", "app")},
+		inspectErr: cerrdefs.ErrPermissionDenied,
+	}
+	targets, err := NewListener(api, ParseOptions{
+		Prefix: "npm", ExposedByDefault: true, WaitHealthy: true,
+	}, nil).Targets(context.Background())
+	if err != nil {
+		t.Fatalf("Targets() error = %v", err)
+	}
+	if len(targets) != 1 {
+		t.Fatalf("targets = %d, want 1", len(targets))
+	}
+	if !targets[0].Ready {
+		t.Error("Ready = false, want the sync to keep running when the health cannot be read")
 	}
 }
 
@@ -249,7 +364,7 @@ func TestListenerWatchReconnects(t *testing.T) {
 func TestEventFilters(t *testing.T) {
 	t.Parallel()
 
-	f := EventFilters()
+	f := EventFilters(false)
 	if !f.ExactMatch("type", "container") {
 		t.Error("filters must restrict the stream to container events")
 	}
@@ -260,6 +375,21 @@ func TestEventFilters(t *testing.T) {
 	}
 	if f.ExactMatch("event", "exec_start") {
 		t.Error("filters must not subscribe to exec events")
+	}
+	// Without NPM_WAIT_HEALTHY a health transition changes nothing the sync
+	// cares about, so it must not trigger a reconcile.
+	if f.ExactMatch("event", "health_status: healthy") {
+		t.Error("filters must not subscribe to health events without NPM_WAIT_HEALTHY")
+	}
+
+	waiting := EventFilters(true)
+	for _, action := range []string{"health_status", "health_status: healthy", "health_status: unhealthy"} {
+		if !waiting.ExactMatch("event", action) {
+			t.Errorf("filters must include the %q action with NPM_WAIT_HEALTHY", action)
+		}
+	}
+	if !waiting.ExactMatch("event", "start") {
+		t.Error("filters must keep the lifecycle actions with NPM_WAIT_HEALTHY")
 	}
 }
 

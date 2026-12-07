@@ -49,6 +49,7 @@ How the upstream is chosen: [LABELS.md](LABELS.md#upstream-host).
 | `NPM_EXPOSED_BY_DEFAULT` | `true` | Manage every container with `npm.*` labels. `false`: only those with `npm.enable=true`. |
 | `SYNC_KINDS` | all | Types to manage: `proxy`, `redirect`, `stream`, `404`, comma separated. Alias `RESOURCE_KINDS`. |
 | `STRICT_LABELS` | `false` | Skip a resource with an unknown label instead of only warning. |
+| `NPM_WAIT_HEALTHY` | `false` | Hold back the hosts of a container until its Docker healthcheck passes: `starting` and `unhealthy` containers are not published, and what already exists stays untouched until then. Containers without a healthcheck are not held back. |
 | `NPM_PORT_PREFERENCE` | `80,8080,3000,8000,443` | Which exposed port to use when there are several. |
 | `ADOPT_EXISTING` | `true` | Take over an existing, hand-made host when a label claims its domain. |
 | `MIGRATE_FROM_REDTH` | `false` | Take over hosts created by [Redth/npm-docker-sync](https://github.com/Redth/npm-docker-sync). |

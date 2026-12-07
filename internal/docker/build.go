@@ -19,6 +19,7 @@ func buildTarget(c Container, opts ParseOptions, key entryKey, f fieldSet) (*Tar
 		ContainerID:   c.ID,
 		ContainerName: c.Name,
 		Running:       c.Running(),
+		Ready:         c.Ready(opts),
 		ExplicitPlus:  explicitPlus(key.kind, f),
 		Explicit:      explicitFields(key.kind, f),
 	}

@@ -562,7 +562,6 @@ hosts Redth's tool created, set `MIGRATE_FROM_REDTH=true` — see
 **Next** — in 1.x releases, without breaking changes:
 
 - Upstream modes: container name, or host IP with published ports
-- Waiting for a container to be healthy before publishing it (`NPM_WAIT_HEALTHY`)
 - Docker Swarm service labels
 - NPMplus mTLS client certificates and certificate requests for streams
 

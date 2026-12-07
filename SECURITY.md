@@ -32,7 +32,7 @@ The proxy allows exactly what the tool needs:
 | Proxy flag | Endpoint | Why |
 |---|---|---|
 | `CONTAINERS=1` | `GET /containers/json` | labels, networks, ports, state |
-| `CONTAINERS=1` | `GET /containers/{id}/json` | only the NPMplus container, only when a label uses `auth_request`: which `AUTH_REQUEST_<PROVIDER>_UPSTREAM` it has |
+| `CONTAINERS=1` | `GET /containers/{id}/json` | only the NPMplus container, only when a label uses `auth_request`: which `AUTH_REQUEST_<PROVIDER>_UPSTREAM` it has; and every managed container, only with `NPM_WAIT_HEALTHY`: the healthcheck status and nothing else |
 | `EVENTS=1` | `GET /events` | react to start/stop |
 | `PING=1`, `VERSION=1` | `GET /_ping`, `GET /version` | connection check, API version |
 | `INFO=1` *(recommended)* | `GET /info` | daemon id = default `SYNC_INSTANCE_ID` |
@@ -46,7 +46,10 @@ on the host — true for any such tool, worth knowing if containers keep secrets
 in `environment:`. The tool itself inspects one container, NPMplus, and only
 looks at the names of its `AUTH_REQUEST_*_UPSTREAM` variables: no value — not
 the admin password, not an OIDC secret, not the upstream address — is kept,
-logged or served by `/status`.
+logged or served by `/status`. With `NPM_WAIT_HEALTHY` it additionally inspects
+every managed container, reading nothing but the healthcheck status
+(`starting`/`healthy`/`unhealthy`); a proxy that refuses the inspect makes the
+tool warn once and carry on as if no container had a healthcheck.
 
 Mounting the socket directly (the *simple* stacks) works, but keep it `:ro`,
 drop all capabilities and treat it as root access.
@@ -56,7 +59,8 @@ The hardened stacks go further: an allowlist proxy
 answers nothing but `_ping`, `version`, `info`, `events` and `containers/json`
 — the container list carries labels, but no environment variables. There the
 NPMplus environment cannot be read; `NPM_AUTH_REQUEST_PROVIDERS` names the
-providers instead.
+providers instead. Health cannot be read there either, so `NPM_WAIT_HEALTHY`
+gates nothing on those stacks - the tool says so once at start-up.
 
 ### NPM credentials
 

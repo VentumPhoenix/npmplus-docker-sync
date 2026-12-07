@@ -823,6 +823,91 @@ func TestReconcilePropagatesSourceError(t *testing.T) {
 	}
 }
 
+// TestReconcileWaitsForHealth covers NPM_WAIT_HEALTHY: a container whose
+// healthcheck has not passed is not published, and what already exists stays
+// untouched until it does.
+func TestReconcileWaitsForHealth(t *testing.T) {
+	t.Parallel()
+
+	waitingOpts := func() Options {
+		opts := defaultOptions()
+		opts.WaitHealthy = true
+		return opts
+	}
+	notReady := proxyTarget("slow", "slow.example.com", 80)
+	notReady.Ready = false
+
+	t.Run("nothing is created for a container that is not healthy yet", func(t *testing.T) {
+		t.Parallel()
+
+		api := newFakeAPI()
+		w := NewWorker(api, newFakeSource(notReady), waitingOpts(), nil)
+		res, err := w.Reconcile(context.Background())
+		if err != nil {
+			t.Fatalf("Reconcile() error = %v", err)
+		}
+		if res.Skipped != 1 || res.Created != 0 {
+			t.Errorf("Result = %+v, want the resource to be skipped", res)
+		}
+		if got := api.count(npm.KindProxy); got != 0 {
+			t.Errorf("proxy hosts = %d, want 0", got)
+		}
+	})
+
+	t.Run("an existing host stays exactly as it is", func(t *testing.T) {
+		t.Parallel()
+
+		target := proxyTarget("slow", "slow.example.com", 80)
+		target.Ready = false
+		api := newFakeAPI(managed(1, target))
+		w := NewWorker(api, newFakeSource(target), waitingOpts(), nil)
+
+		res, err := w.Reconcile(context.Background())
+		if err != nil {
+			t.Fatalf("Reconcile() error = %v", err)
+		}
+		if res.Unchanged != 1 {
+			t.Errorf("Result = %+v, want the resource to be left alone", res)
+		}
+		for _, prefix := range []string{"create", "update", "enable", "disable", "delete"} {
+			if got := api.callCount(prefix); got != 0 {
+				t.Errorf("%s calls = %d, want none while the container is not healthy", prefix, got)
+			}
+		}
+	})
+
+	t.Run("a healthy container is published as usual", func(t *testing.T) {
+		t.Parallel()
+
+		target := proxyTarget("slow", "slow.example.com", 80)
+		target.Ready = true
+		api := newFakeAPI()
+		w := NewWorker(api, newFakeSource(target), waitingOpts(), nil)
+
+		res, err := w.Reconcile(context.Background())
+		if err != nil {
+			t.Fatalf("Reconcile() error = %v", err)
+		}
+		if res.Created != 1 {
+			t.Errorf("Result = %+v, want the resource to be created", res)
+		}
+	})
+
+	t.Run("the flag only applies with the option", func(t *testing.T) {
+		t.Parallel()
+
+		api := newFakeAPI()
+		w := NewWorker(api, newFakeSource(notReady), defaultOptions(), nil)
+		res, err := w.Reconcile(context.Background())
+		if err != nil {
+			t.Fatalf("Reconcile() error = %v", err)
+		}
+		if res.Created != 1 {
+			t.Errorf("Result = %+v, want the resource to be created without NPM_WAIT_HEALTHY", res)
+		}
+	})
+}
+
 func TestWorkerRunFlushesOnShutdown(t *testing.T) {
 	t.Parallel()
 

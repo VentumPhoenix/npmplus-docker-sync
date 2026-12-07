@@ -37,6 +37,7 @@ func proxyTarget(name string, mutate func(*Target)) *Target {
 	t := &Target{
 		Kind:          npm.KindProxy,
 		Running:       true,
+		Ready:         true,
 		ContainerID:   name + "-id",
 		ContainerName: name,
 		Certificate:   autoCert,

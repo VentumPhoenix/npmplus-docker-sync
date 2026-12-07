@@ -152,6 +152,7 @@ func run(mode runMode) error {
 		ExposedByDefault: cfg.ExposedByDefault,
 		StrictLabels:     cfg.StrictLabels,
 		PortPreference:   cfg.PortPreference,
+		WaitHealthy:      cfg.WaitHealthy,
 	}
 
 	listener := docker.NewListener(dockerClient, parseOpts, log.With(slog.String("component", "docker")))
@@ -246,6 +247,7 @@ func run(mode runMode) error {
 		MigrateFromRedth:      cfg.MigrateFromRedth,
 		OnStop:                cfg.OnStop,
 		StopGrace:             cfg.StopGrace,
+		WaitHealthy:           cfg.WaitHealthy,
 		InstanceID:            instanceID,
 		LabelPrefix:           cfg.LabelPrefix,
 		DeleteGuard:           cfg.DeleteGuard,
@@ -723,6 +725,7 @@ Optional environment:
   MIGRATE_FROM_REDTH     take over hosts created by npm-docker-sync (default false)
   NPM_ON_STOP            stopped container: disable (default), keep or delete
   NPM_STOP_GRACE         ignore a stopped container for this long (default 1m)
+  NPM_WAIT_HEALTHY       publish a container only once its healthcheck passes (default false)
   SYNC_INSTANCE_ID       only manage the resources of this instance
   DELETE_GUARD           refuse a run deleting more than this share (default 0.5)
   STRICT_LABELS          skip a resource that carries an unknown label (default false)

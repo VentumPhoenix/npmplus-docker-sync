@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Containers with a healthcheck are published once they are healthy
+  (`NPM_WAIT_HEALTHY`).** A container that is still `starting` or already
+  `unhealthy` is held back: nothing of it is created, and nothing existing is
+  reconfigured or toggled until Docker reports it `healthy`. Containers
+  without a healthcheck - and containers whose health cannot be read through
+  a filtered socket proxy, which the tool warns about once - are never held
+  back. Health transitions arrive as Docker events when the option is on and
+  are picked up by the periodic resync as well.
+
 ### Fixed
 
 - **A stream that also forwards UDP no longer sends `certificate_id` to

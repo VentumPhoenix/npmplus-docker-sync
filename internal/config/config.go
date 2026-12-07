@@ -97,6 +97,9 @@ type Config struct {
 	// StopGrace is how long a stopped container is ignored, so a restart does
 	// not produce a disable/enable cycle.
 	StopGrace time.Duration
+	// WaitHealthy holds back the resources of a container whose healthcheck
+	// has not passed yet (NPM_WAIT_HEALTHY).
+	WaitHealthy bool
 	// InstanceID identifies this sync instance in the resource meta.
 	InstanceID string
 	// DeleteGuard is the largest share of the managed resources one run may
@@ -255,6 +258,8 @@ func load(getenv Getenv, environ []string, requireAPI bool) (*Config, error) {
 	}
 	cfg.StopGrace, err = duration(getenv, DefaultStopGrace, "NPM_STOP_GRACE")
 	collect(err)
+	cfg.WaitHealthy, err = boolean(getenv, false, "NPM_WAIT_HEALTHY")
+	collect(err)
 	cfg.InstanceID = str(getenv, "", "SYNC_INSTANCE_ID", "NPM_INSTANCE_ID")
 	cfg.DeleteGuard, err = guardRatio(str(getenv, "", "DELETE_GUARD"))
 	collect(err)
@@ -376,6 +381,7 @@ func (c *Config) LogValue() slog.Value {
 		slog.Bool("delete_orphans", c.DeleteOrphans),
 		slog.String("on_stop", string(c.OnStop)),
 		slog.Duration("stop_grace", c.StopGrace),
+		slog.Bool("wait_healthy", c.WaitHealthy),
 		slog.String("sync_instance_id", c.InstanceID),
 		slog.Float64("delete_guard", c.DeleteGuard),
 		slog.Bool("adopt_existing", c.AdoptExisting),

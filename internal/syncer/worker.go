@@ -87,6 +87,13 @@ type Options struct {
 	// StopGrace is how long a stopped container is ignored, so a restart or a
 	// recreate does not produce a disable/enable cycle.
 	StopGrace time.Duration
+	// WaitHealthy holds back the resources of a container whose healthcheck
+	// has not passed yet (NPM_WAIT_HEALTHY): nothing is created and nothing
+	// reconfigured until the container reports healthy. The docker package
+	// marks such a container with Target.Ready=false, and only does so when
+	// it runs with the option itself, so both halves come from the same
+	// configuration.
+	WaitHealthy bool
 	// InstanceID identifies this sync instance. Resources carrying another
 	// instance's id are never touched, which lets several Docker hosts drive
 	// one NPM.
@@ -656,6 +663,30 @@ func (w *Worker) reconcileKind(ctx context.Context, kind npm.Kind, targets []*do
 				log.Info("adopting resource", slog.String("key", key),
 					slog.Int("id", current.ResourceID()), slog.String("from", reason))
 			}
+		}
+
+		// NPM_WAIT_HEALTHY: a container whose healthcheck has not passed yet
+		// is not published. What already exists stays exactly as it is -
+		// toggling it on a healthcheck that flaps during startup would only
+		// produce churn - and nothing new is created until it reports
+		// healthy.
+		if w.opts.WaitHealthy && !target.Ready {
+			if found {
+				out.result.Unchanged++
+				next[key] = Entry{
+					ID: current.ResourceID(), Hash: current.Fingerprint(),
+					Container: target.ContainerName, Index: target.Index,
+					Enabled:     current.IsEnabled(),
+					Certificate: current.ResourceCertificate().ID,
+					Running:     target.Running,
+				}
+				next[key] = withNginx(next[key], current)
+			} else {
+				out.result.Skipped++
+			}
+			log.Debug("container has not passed its health check yet, waiting",
+				slog.String("key", key), slog.String("container", target.ContainerName))
+			continue
 		}
 
 		// A stopped container keeps its resource exactly as it is; only the

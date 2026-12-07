@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/events"
@@ -69,6 +70,11 @@ type Listener struct {
 	authMu       sync.Mutex
 	auth         AuthDetection
 	authReported string
+
+	// healthError is what was last said about health inspection, so a socket
+	// proxy that refuses it is reported once and not on every run.
+	healthMu    sync.Mutex
+	healthError string
 }
 
 // StreamStatus describes the health of the Docker event subscription.
@@ -199,6 +205,9 @@ func (l *Listener) Snapshot(ctx context.Context) (Snapshot, error) {
 	}
 	opts := l.opts
 	opts.SelfID = l.selfID
+	if opts.WaitHealthy {
+		l.fillHealth(ctx, containers, opts)
+	}
 
 	snapshot, res := Scan(containers, opts)
 	if usesAuthRequest(snapshot.Targets) {
@@ -212,6 +221,48 @@ func (l *Listener) Snapshot(ctx context.Context) (Snapshot, error) {
 		l.log.Warn(warning)
 	}
 	return snapshot, nil
+}
+
+// fillHealth reads the healthcheck status of every managed container into
+// their Health field, but only for a WaitHealthy run: the container list
+// carries no health, and the inspect is the one extra API call the option
+// costs. Containers whose health cannot be read keep an empty status, which
+// Container.Ready treats as "nothing to wait for" - an unknown health is not
+// a failing one.
+func (l *Listener) fillHealth(ctx context.Context, containers []Container, opts ParseOptions) {
+	for i := range containers {
+		c := &containers[i]
+		if managed, _ := Managed(*c, opts); !managed {
+			continue
+		}
+		inspect, err := l.api.ContainerInspect(ctx, c.ID)
+		if err != nil {
+			l.reportHealthError(*c, err)
+			continue
+		}
+		if inspect.State != nil && inspect.State.Health != nil {
+			c.Health = inspect.State.Health.Status
+		}
+	}
+}
+
+// reportHealthError logs a health inspection failure once per reason. The
+// common cause is a hardened socket proxy: /containers/{id}/json is not in
+// its allow list.
+func (l *Listener) reportHealthError(c Container, err error) {
+	reason := err.Error()
+	if cerrdefs.IsPermissionDenied(err) || strings.Contains(reason, "403") {
+		reason = fmt.Sprintf("docker refused to inspect %s "+
+			"(a socket proxy needs CONTAINERS=1 for GET /containers/{id}/json)", c.Name)
+	}
+	l.healthMu.Lock()
+	changed := reason != l.healthError
+	l.healthError = reason
+	l.healthMu.Unlock()
+	if changed {
+		l.log.Warn("cannot read the container health, NPM_WAIT_HEALTHY does not gate it",
+			slog.String("container", c.Name), slog.String("reason", reason))
+	}
 }
 
 // Targets returns only the desired resources. It is the convenience form used
@@ -326,7 +377,7 @@ func (l *Listener) Watch(ctx context.Context, trigger chan<- Event) error {
 			return nil //nolint:nilerr // cancellation is a clean shutdown
 		}
 
-		msgs, errs := l.api.Events(ctx, events.ListOptions{Filters: EventFilters()})
+		msgs, errs := l.api.Events(ctx, events.ListOptions{Filters: EventFilters(l.opts.WaitHealthy)})
 		l.setStreamStatus(true, "")
 		l.log.Debug("subscribed to docker events")
 
@@ -397,14 +448,27 @@ type Event struct {
 
 // EventFilters returns the server-side filter set: only container lifecycle
 // events that can change the desired configuration.
-func EventFilters() filters.Args {
+func EventFilters(waitHealthy bool) filters.Args {
 	f := filters.NewArgs()
 	f.Add("type", string(events.ContainerEventType))
-	// health_status is deliberately absent: a container's health does not
-	// change its labels or its IP address, so reacting to it only produces
-	// reconcile churn (and, for this container itself, a feedback loop).
 	for _, action := range []string{"start", "die", "stop", "destroy", "rename", "update"} {
 		f.Add("event", action)
+	}
+	if waitHealthy {
+		// Health transitions are what NPM_WAIT_HEALTHY reacts to, so they
+		// join the subscription - but only then. Without the option a
+		// container's health changes neither its labels nor its address, and
+		// reacting to it only produces reconcile churn. Events of this
+		// container itself are still dropped in Watch, which is where the
+		// feedback loop the option would otherwise open is closed.
+		for _, action := range []string{
+			string(events.ActionHealthStatus),
+			string(events.ActionHealthStatusRunning),
+			string(events.ActionHealthStatusHealthy),
+			string(events.ActionHealthStatusUnhealthy),
+		} {
+			f.Add("event", action)
+		}
 	}
 	return f
 }

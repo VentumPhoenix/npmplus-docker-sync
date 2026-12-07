@@ -43,6 +43,11 @@ type Container struct {
 	Ports []PortBinding
 	// State is the Docker state ("running", "exited", ...).
 	State string
+	// Health is the Docker healthcheck status ("starting", "healthy",
+	// "unhealthy", "none"), filled by the listener only when
+	// ParseOptions.WaitHealthy asks for it. An empty string means the
+	// container has no healthcheck - or its health could not be read.
+	Health string
 }
 
 // Running reports whether the container is up.
@@ -55,6 +60,25 @@ func (c Container) Running() bool {
 	case "running", "restarting", "paused", "":
 		// An empty state means the source did not report one (unit tests,
 		// older API versions); assume the container is up.
+		return true
+	default:
+		return false
+	}
+}
+
+// Ready reports whether the container may be published to NPM. With
+// WaitHealthy a container that declares a healthcheck is only ready once it
+// reports "healthy"; "starting" and "unhealthy" both mean not yet. A
+// container without a healthcheck has nothing to wait for, and neither has
+// one whose health could not be read - an unknown health is not a failing
+// one, and a socket proxy that refuses the inspect must not freeze the whole
+// sync.
+func (c Container) Ready(opts ParseOptions) bool {
+	if !opts.WaitHealthy {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Health)) {
+	case "", "none", "healthy":
 		return true
 	default:
 		return false
@@ -93,6 +117,10 @@ type ParseOptions struct {
 	PortPreference []int
 	// SelfID is this process's own container: it is never managed.
 	SelfID string
+	// WaitHealthy holds back the resources of a container whose healthcheck
+	// has not passed yet (NPM_WAIT_HEALTHY): nothing new is created and
+	// nothing existing is reconfigured until the container reports healthy.
+	WaitHealthy bool
 	// Offline parses labels without a Docker daemon behind them, as the
 	// `validate` subcommand does for a compose file: the container's address
 	// and exposed ports are simply not knowable, and their absence is not an
@@ -177,6 +205,10 @@ type Target struct {
 	// Running mirrors the container state. A resource whose container is
 	// stopped is never reconfigured, only enabled or disabled (NPM_ON_STOP).
 	Running bool
+	// Ready mirrors Container.Ready: with NPM_WAIT_HEALTHY it is false
+	// until the container's healthcheck passes, and the reconcile loop then
+	// neither creates nor reconfigures the resource.
+	Ready bool
 	// ExplicitPlus lists the NPMplus-only fields the labels actually set, so
 	// a warning against upstream NPM only appears when the user asked for
 	// something that flavour cannot do.
