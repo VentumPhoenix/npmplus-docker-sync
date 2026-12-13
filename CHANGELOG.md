@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `golang.org/x/net` 0.64.0: IDNA processing no longer spends unbounded CPU on
+  an overlong, invalid host name (GO-2026-7051).
+- GO-2026-7067, a Swarm overlay network bug in the Docker daemon, is reported
+  for the whole `github.com/docker/docker` module but cannot be reached from a
+  client that runs no daemon and joins no network; it is listed with that
+  reason in `.govulncheck-allow`.
+
 ## [1.2.0] - 2026-12-13
 
 New, all opt-in: mTLS client verification and stream certificates on NPMplus,

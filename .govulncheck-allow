@@ -8,8 +8,8 @@
 # Both advisories are daemon-side Moby bugs: an AuthZ plugin bypass on
 # oversized request bodies (4887) and an off-by-one in plugin privilege
 # validation (4883). This project only links the Docker *client* and only ever
-# calls ContainerList, Events and Ping - it never runs a daemon, never installs
-# a plugin and never uses AuthZ plugins.
+# calls ContainerList, ContainerInspect, Events, Info and Ping - it never runs
+# a daemon, never installs a plugin and never uses AuthZ plugins.
 #
 # They are flagged because the fix landed in github.com/moby/moby/v2 >= 2.0.0-beta.8
 # and the advisory lists no fixed version for the github.com/docker/docker
@@ -20,3 +20,11 @@
 # module is still in beta; see the roadmap).
 GO-2026-4887
 GO-2026-4883
+
+# Another daemon-side Moby bug: an unprivileged local user can inject frames
+# into an encrypted Swarm overlay network (7067). It lives in the daemon's
+# overlay network driver; this project neither runs a daemon nor creates or
+# joins any network, Swarm or otherwise. Flagged for the same reason as the two
+# above: no fixed version is listed for the +incompatible line from 26.0.0 on,
+# so govulncheck marks every package of the module as called.
+GO-2026-7067
