@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-13
+
+New, all opt-in: mTLS client verification and stream certificates on NPMplus,
+upstream modes for NPM on another machine, and waiting for healthy containers.
+Coming from 1.1.x: nothing to do.
+
 ### Added
 
 - **NPMplus mTLS client verification (`client_ca`, `client_ca_optional`,
@@ -951,7 +957,8 @@ Upstreams also change from container names to container IPs in 2.0. Set
 - Multi-stage `scratch` image running as `1000:1000`, published for
   linux/amd64, arm64 and arm/v7.
 
-[Unreleased]: https://github.com/VentumPhoenix/npmplus-docker-sync/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/VentumPhoenix/npmplus-docker-sync/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/VentumPhoenix/npmplus-docker-sync/compare/v1.1.2...v1.2.0
 [1.1.2]: https://github.com/VentumPhoenix/npmplus-docker-sync/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/VentumPhoenix/npmplus-docker-sync/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/VentumPhoenix/npmplus-docker-sync/compare/v1.0.2...v1.1.0

@@ -2,6 +2,7 @@
 
 Newest first. Most upgrades need no action — the ones that do say so at the top.
 
+- 1.1.2 → 1.2.0 — no action; the new settings (`NPM_UPSTREAM_MODE`, `NPM_WAIT_HEALTHY`, `client_ca`, stream certificates) are off until you use them ([changelog](../CHANGELOG.md#120---2026-12-13))
 - 1.1.1 → 1.1.2 — no action, only fixes ([changelog](../CHANGELOG.md#112---2026-11-30))
 - 1.1.0 → 1.1.1 — no action, only fixes ([changelog](../CHANGELOG.md#111---2026-11-24))
 - [1.0.x → 1.1.0](#from-v10-to-v110) — no action unless a container uses `auth_request`
