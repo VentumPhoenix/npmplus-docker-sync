@@ -834,14 +834,19 @@ func TestReconcileWaitsForHealth(t *testing.T) {
 		opts.WaitHealthy = true
 		return opts
 	}
-	notReady := proxyTarget("slow", "slow.example.com", 80)
-	notReady.Ready = false
+	// Each subtest gets a target of its own: they run in parallel, and a
+	// reconcile resolves the access lists of the target it is handed in place.
+	notReady := func() *docker.Target {
+		target := proxyTarget("slow", "slow.example.com", 80)
+		target.Ready = false
+		return target
+	}
 
 	t.Run("nothing is created for a container that is not healthy yet", func(t *testing.T) {
 		t.Parallel()
 
 		api := newFakeAPI()
-		w := NewWorker(api, newFakeSource(notReady), waitingOpts(), nil)
+		w := NewWorker(api, newFakeSource(notReady()), waitingOpts(), nil)
 		res, err := w.Reconcile(context.Background())
 		if err != nil {
 			t.Fatalf("Reconcile() error = %v", err)
@@ -897,7 +902,7 @@ func TestReconcileWaitsForHealth(t *testing.T) {
 		t.Parallel()
 
 		api := newFakeAPI()
-		w := NewWorker(api, newFakeSource(notReady), defaultOptions(), nil)
+		w := NewWorker(api, newFakeSource(notReady()), defaultOptions(), nil)
 		res, err := w.Reconcile(context.Background())
 		if err != nil {
 			t.Fatalf("Reconcile() error = %v", err)
